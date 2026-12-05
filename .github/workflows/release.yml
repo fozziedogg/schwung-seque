@@ -1,0 +1,28 @@
+# A tag vX.Y.Z builds seque (tests first) and attaches seque-module.tar.gz
+# to a GitHub release: what Schwung's module catalog installs.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm          # arm64, as the Move: the DSP builds natively
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the tag matches module.json
+        run: |
+          v=$(python3 -c 'import json; print(json.load(open("src/module.json"))["version"])')
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} but module.json says $v"; exit 1; }
+      - name: Build (tests, then dsp.so in Docker)
+        run: ./scripts/build.sh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/seque-module.tar.gz
+          generate_release_notes: true

@@ -1,0 +1,104 @@
+{
+  "title": "Seque",
+  "children": [
+    {
+      "title": "Overview",
+      "lines": [
+        "16-track MIDI step",
+        "sequencer for USB",
+        "gear and Move's own",
+        "tracks.",
+        "",
+        "Modes per track:",
+        " Notes, Chords, Arp,",
+        " Euclid, Gen, GEARS,",
+        " Drum (Move kits).",
+        "",
+        "8 patterns a track,",
+        "64 projects."
+      ]
+    },
+    {
+      "title": "Getting around",
+      "lines": [
+        "Note/Session: the",
+        " track or all 16.",
+        "Mode buttons 1-3:",
+        " Shift + one picks",
+        " the track's mode.",
+        "Mode button 4:",
+        " Performance.",
+        "Shift + Note/Sess.:",
+        " track settings.",
+        "Shift + Step 1:",
+        " projects.",
+        "Shift + Step 2:",
+        " setup, quit.",
+        "Shift + Step 13:",
+        " go to Move."
+      ]
+    },
+    {
+      "title": "Steps",
+      "lines": [
+        "Tap a step: on/off.",
+        "Hold a step: knobs",
+        " and pads edit it.",
+        "Hold + another step:",
+        " its length.",
+        "Hold Copy: knobs",
+        " and arrows edit",
+        " every step (ALL).",
+        "Copy + step: copy,",
+        " then paste.",
+        "Delete held: clear."
+      ]
+    },
+    {
+      "title": "Knobs",
+      "lines": [
+        "Tap Sample: the CC",
+        " knobs (green), and",
+        " back.",
+        "Hold a CC knob +",
+        " jog: another CC.",
+        "Move track: knob 1",
+        " = its volume.",
+        "Shift + Sample:",
+        " Move's own knobs;",
+        " Sample comes back."
+      ]
+    },
+    {
+      "title": "Grooves",
+      "lines": [
+        "Shift + Step 7.",
+        "SWING: 50-75%.",
+        "Or a groove: timing",
+        " and accents per",
+        " 16th, 5% steps.",
+        "",
+        "Your own: put a",
+        "grooves.json beside",
+        "the projects."
+      ]
+    },
+    {
+      "title": "Your gear",
+      "lines": [
+        "Track settings >",
+        " Device names the",
+        " CC knobs.",
+        "",
+        "Add your own in",
+        "devices.json beside",
+        "the projects:",
+        "/data/UserData/",
+        " schwung/seque/",
+        "",
+        "Format: see the",
+        "README."
+      ]
+    }
+  ]
+}

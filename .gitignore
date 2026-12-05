@@ -1,0 +1,11 @@
+ref/
+dist/
+build/
+.DS_Store
+node_modules/
+
+# your own grooves (from Ableton Live): stays local, see scripts/grooves.mjs
+grooves/
+
+# your own devices (devices.json): stays local, see scripts/devices.mjs
+devices/

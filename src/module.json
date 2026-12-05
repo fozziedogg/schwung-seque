@@ -1,0 +1,23 @@
+{
+  "id": "seque",
+  "name": "Seque",
+  "version": "0.1.0",
+  "api_version": 2,
+  "author": "jmattchan",
+  "license": "MIT",
+  "description": "16-track MIDI step sequencer for USB gear and Move tracks: Notes, Chords, Arp, Euclid, Gen, GEARS and Drum modes, patterns, grooves, CC knobs",
+  "component_type": "tool",
+  "ui": "ui.js",
+  "dsp": "dsp.so",
+  "tool_config": {
+    "interactive": true,
+    "skip_file_browser": true,
+    "overtake": true
+  },
+  "capabilities": {
+    "midi_out": true,
+    "suspend_keeps_js": true,
+    "suspend_self_managed": true
+  },
+  "min_host_version": "1.9.4"
+}
