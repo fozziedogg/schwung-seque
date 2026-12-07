@@ -6,16 +6,16 @@ Move's USB-A port) and Move's own four tracks, with sample-accurate timing from 
 
 - **Seven track modes:** Notes, Chords, Arp, Euclid (two voices and a boolean), Gen (a generated
   line), GEARS (two 4-step sequencers driven by four clock dividers) and Drum (Move drum kits,
-  lane by lane, with Euclidean lanes, accents, rolls and HUM; or any USB drum machine, each pad a
+  lane by lane, with Euclidean lanes, accents, rolls and humanize control; or any USB drum machine, each pad a
   note of its own).
 - **Per step:** velocity, length, nudge, probability, conditions, ratchets, chords.
-- **Live:** a Performance page per track (FOLLOW a chord track, EVOL, SHIZ, an LFO, beat repeat,
-  a transpose keyboard) and a Session view with song-wide EVOL+ / SHIZ+ / HUM+ and STUTTER.
+- **Live:** a Performance page per track (FOLLOW a chord track's progression, EVOL (evolve notes over time), SHIZ (rhythmic variations), a MIDI LFO, beat repeat,
+  a transpose keyboard) and a Session view with global EVOL+ / SHIZ+ / HUM+ and STUTTER controls.
 - **Patterns, projects, grooves:** 8 patterns per track, 64 projects, SWING or a groove on every
   mode, recording, Capture, undo.
 - **Pass capture (Shift + Record):** the last loop pass exactly as heard (transposes, FOLLOW / HARM,
-  HUM, EVOL / SHIZ, the LFO, probability rolls, CC knob moves) becomes a plain Notes sequence.
-- **CC knobs:** 8 knobs per track for your gear, named by its device profile, plus an LFO per track.
+  HUM, EVOL / SHIZ, the LFO, probability rolls, CC knob moves) becomes a MIDI only sequence.
+- **CC knobs:** 8 knobs per track for your gear, controllable with the track's MIDI LFO
 - **Screen reader:** with Schwung's screen reader on, the Move says where you are (track, mode,
   view), each knob's name and value with its units, the menus, and every message on screen.
 
