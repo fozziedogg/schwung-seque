@@ -2,9 +2,9 @@
 
 A 16-track MIDI step sequencer for [Ableton Move](https://www.ableton.com/move/), running as a
 [Schwung](https://github.com/charlesvestal/schwung) tool. It plays your USB MIDI gear (through
-Move's USB-A port) and Move's own four tracks, with sample-accurate timing from a native DSP plugin.
+Move's USB-A port) and Move's own four tracks, with sample-accurate timing from a native DSP plugin.  The idea was to have a sequencer that could control other DAW-less gear in addition to Move's internal tracks, and provide more interesting methods of sequencing.  
 
-- **Seven track modes:** Notes, Chords, Arp, Euclid (two voices and a boolean), Gen (a generated
+- **Seven track modes:** Notes, Chords, Arp, Euclid (two voices - pulse or polyphonic), Gen (a generated
   line), GEARS (two 4-step sequencers driven by four clock dividers) and Drum (Move drum kits,
   lane by lane, with Euclidean lanes, accents, rolls and humanize control; or any USB drum machine, each pad a
   note of its own).
