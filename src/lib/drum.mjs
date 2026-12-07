@@ -20,13 +20,36 @@ import { STEPS, STEP_FIELDS, stepDefaults, NUDGE_MAX } from "./model.mjs";
 import { euclid, rotate, maskPieces } from "./euclid.mjs";
 import { MODE_DRUM } from "./knobview.mjs";
 import { spiceAt } from "./spice.mjs";
+import { switchGroup, groupOf } from "./seqsets.mjs";
 
 export const DRUM_LANES = 16;
 export const DRUM_NOTE0 = 36;                 /* Move's drum tracks: note 36 up, one pad each */
 export const ACCENT_DEFAULT = 40;
 export const ACCENT_MAX = 80;
 
-export const laneNote = (k) => DRUM_NOTE0 + k;
+export const laneNote = (k) => DRUM_NOTE0 + k;   /* lane k's own marker note in its steps (and a Move kit's pad) */
+export const DRUM_PITCH0 = 60;                /* a one-sound DRUM track's bottom-left pad: C4, where most single voices play as sampled */
+/* Two kinds of drum track (user 2026-12-05). KIT: 16 sounds (a drum machine,
+ * a Move kit, a drum rack), 36 up or a device's drum map, a ROLE per drum.
+ * DRUM: one sound (a Syntakt track, a sample) at 16 pitches, chromatic from
+ * C4, one ROLE for the track, roots lit. Track Type on USB: MEL 0 / DRUM 1 /
+ * KIT 2; a Move kit is always a KIT. */
+export const TYPE_MEL = 0, TYPE_DRUM = 1, TYPE_KIT = 2;
+export function oneSound(tr) { return tr.output !== 1 && tr.dtype === TYPE_DRUM; }
+/* The note lane k plays: a Move kit's pad (36 up, fixed), or on USB the
+ * lane's own note (Shift + its pad: Note; a device's drum map). */
+export function laneOut(tr, k) {
+    if (tr.output === 1) return laneNote(k);
+    const n = tr.drum.lanes[k].note;
+    return Number.isInteger(n) && n >= 0 && n <= 127 ? n : laneNote(k);
+}
+/* A played note -> its lane (the selected lane first: the right 4x4 plays
+ * it; then the lowest lane on that note), or -1. */
+export function laneOfNote(tr, note) {
+    if (laneOut(tr, tr.drum.sel) === note) return tr.drum.sel;
+    for (let k = 0; k < DRUM_LANES; k++) if (laneOut(tr, k) === note) return k;
+    return -1;
+}
 /* HUM (Performance knob 7 on a Drum track): how each drum is humanized. Same
  * order as the DSP (engine.h ENG_HUM_*). Defaults as on a GM-style kit, which
  * Move's kits mostly follow: change them per drum (Shift + its pad). */
@@ -38,7 +61,7 @@ export const HUM_MAX = 16;
 /* What each part of HUM's range adds (velocity; + timing; + ghosts and flams). */
 export function humStage(h) { return !h ? "OFF" : h <= 5 ? "VELOCITY" : h <= 10 ? "+ TIMING" : "+ GHOSTS"; }
 /* A new kit's hits: 1/16 long (user, 2026-11-30). */
-export function laneDefaults(k = 0) { return { vel: 100, len: 2, prob: 100, mute: 0, hits: 0, steps: 16, rot: 0, acnt: 0, arot: 0, shift: 0, role: DEFAULT_ROLES[k], evel: [], choke: 0 }; }
+export function laneDefaults(k = 0) { return { vel: 100, len: 2, prob: 100, mute: 0, hits: 0, steps: 16, rot: 0, acnt: 0, arot: 0, shift: 0, role: DEFAULT_ROLES[k], evel: [], choke: 0, note: DRUM_NOTE0 + k }; }
 /* Choke groups (user, 2026-11-30): a drum in one cuts the others in it
  * (note-offs: closed hat cuts open hat). 0 = none. */
 export const CHOKES = ["OFF", "A", "B"];
@@ -165,8 +188,8 @@ export function accentSteps(l, set, start, length) {
 /* The DSP's lane command arguments: dln <t> <k> ... */
 export function laneArgs(tr, t, k, live = kitLive(tr)) {
     const l = tr.drum.lanes[k];
-    return [t, k, laneNote(k), l.vel, l.len, l.hits > 0 ? l.prob : 100, l.mute ? 1 : 0, l.shift, l.hits > 0 ? l.steps : 0, l.hits, l.rot,
-        ...maskPieces(accentSteps(l, laneSet(tr, k, live), tr.start, tr.length)), tr.roleOn === 0 ? ROLE_TIGHT : l.role];   /* ROLE off: as written (no GROOVE / HUM) */
+    return [t, k, laneOut(tr, k), l.vel, l.len, l.hits > 0 ? l.prob : 100, l.mute ? 1 : 0, l.shift, l.hits > 0 ? l.steps : 0, l.hits, l.rot,
+        ...maskPieces(accentSteps(l, laneSet(tr, k, live), tr.start, tr.length), STEPS), tr.roleOn === 0 ? ROLE_TIGHT : oneSound(tr) ? tr.trole : l.role];   /* one sound: the track's ROLE */   /* ROLE off: as written (no GROOVE / HUM) */
 }
 /* A hand hit's arguments: dh <t> <k> <i> <on> <vel> <len> <nud> <cond> <prob> <rat> <rvel> */
 export function hitArgs(set, t, k, i) {
@@ -297,4 +320,65 @@ export function spicedLane(tr, k, set) {
         for (const f of ["vel", "len", "nud", "cond", "prob", "rat", "rvel"]) out[f][i] = sp[f];
     }
     return out;
+}
+
+/* A device's drum map (devices.json "drums") on the lanes: lane k plays its
+ * k-th drum's note. Lanes past the map keep theirs. */
+export function applyDrumMap(tr, drums) {
+    (drums || []).slice(0, DRUM_LANES).forEach((x, k) => { tr.drum.lanes[k].note = x.note; });
+}
+
+/* A USB track becoming a drum track (Track Type DRUM, user 2026-12-05):
+ * its notes become the kit, each different pitch a lane playing that note
+ * (lowest pitch first, 16 at most), every hit keeping its step's values.
+ * Only into an empty kit, and before the kit is live. `role`: the lanes'
+ * HUM role (the old DRUM type's track role), if given. -> lanes made. */
+export function notesToKit(tr, src, role = -1, grid = false) {
+    if (!src || kitHasContent(tr, false)) return 0;
+    const all = [...new Set(src.steps.flat())].filter((n) => Number.isInteger(n)).sort((a, b) => a - b);
+    const pitches = all.slice(0, DRUM_LANES);
+    /* one sound (grid): chromatic from the lowest note, each pitch on its own pad, if they fit in 16 */
+    const lane = grid && all.length && all[all.length - 1] - all[0] < DRUM_LANES ? (n) => n - all[0] : (n) => pitches.indexOf(n);
+    pitches.forEach((n) => {
+        const k = lane(n);
+        const l = tr.drum.lanes[k];
+        l.note = n;
+        if (role >= 0 && role < ROLES.length) l.role = role;
+        const set = laneSet(tr, k, false);
+        for (let i = 0; i < STEPS; i++) {
+            if (!src.steps[i] || !src.steps[i].includes(n)) continue;
+            set.steps[i] = [laneNote(k)];
+            for (const f of STEP_FIELDS) if (src[f]) set[f][i] = src[f][i];
+        }
+    });
+    return pitches.length;
+}
+
+/* The drums nobody has used (no hits, no Euclid) laid out for the kind:
+ * one sound = chromatic, on from the first used drum's note (C4 if none);
+ * a kit = the device's drum map, then 36 up. Used drums keep their notes. */
+export function layoutEmpty(tr, drums) {
+    const used = (k) => tr.drum.lanes[k].hits > 0 || laneHasHits(tr, k, kitLive(tr));
+    const clamp = (n) => Math.max(0, Math.min(127, n));
+    if (oneSound(tr)) {
+        const f = tr.drum.lanes.findIndex((_, k) => used(k));
+        const base = f < 0 ? DRUM_PITCH0 : laneOut(tr, f) - f;
+        for (let k = 0; k < DRUM_LANES; k++) if (!used(k)) tr.drum.lanes[k].note = clamp(base + k);
+    } else {
+        for (let k = 0; k < DRUM_LANES; k++) if (!used(k)) tr.drum.lanes[k].note = drums && drums[k] ? drums[k].note : laneNote(k);
+    }
+}
+
+/* A track's Notes sequence (live in Notes / Chords, else waiting). */
+export function notesSet(tr) { return groupOf(tr.mode) === "notes" ? tr : tr.sets && tr.sets.notes; }
+
+/* An older save's USB track of Type DRUM (a Notes track that ignored the
+ * key) -> a drum track: its notes made the kit, Drum mode. Pure. */
+export function toDrumTrack(tr, drums) {
+    if (tr.mode === MODE_DRUM) return false;
+    notesToKit(tr, notesSet(tr), tr.trole, oneSound(tr));
+    switchGroup(tr, groupOf(tr.mode), "drum");
+    tr.mode = MODE_DRUM;
+    layoutEmpty(tr, drums);
+    return true;
 }

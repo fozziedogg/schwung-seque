@@ -571,8 +571,8 @@ static void test_loop_start(void) {
     CHECK(k >= 8);
     for (int j = 0; j < 8 && j < k; j++) CHECK(seq[j] == 64 + j % 4);
     CHECK(eng_track_step(&eng, 0) >= 4 && eng_track_step(&eng, 0) <= 7);
-    eng_set_loop(&eng, 0, 60, 16);               /* start + length clamps to 64 steps */
-    CHECK(eng.tracks[0].start == 60 && eng.tracks[0].length == 4);
+    eng_set_loop(&eng, 0, 124, 16);              /* start + length clamps to 128 steps (8 pages) */
+    CHECK(eng.tracks[0].start == 124 && eng.tracks[0].length == 4);
 }
 
 static void test_speeds(void) {
@@ -1211,8 +1211,8 @@ static void test_drum(void) {
     for (int i = 0; i < 16; i += 4) eng_set_drum_hit(&eng, 0, 0, i, 1, 100, 1, 0, 0, 100, 1, 0);   /* kick: four on the floor */
     eng_set_drum_hit(&eng, 0, 1, 4, 1, 90, 1, 0, 0, 100, 1, 0);                                   /* lane 1 on 2 and 4 */
     eng_set_drum_hit(&eng, 0, 1, 12, 1, 90, 1, 0, 0, 100, 1, 0);
-    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, 0, 0, 0, 0, 1ull << 4);   /* kick accented on step 5 */
-    eng_set_drum_lane(&eng, 0, 2, 42, 80, 1, 100, 0, 0, 3, 1, 0, 0);           /* hat: E(1,3), a 3-step lane */
+    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, 0, 0, 0, 0, (uint64_t[]){ 1ull << 4, 0 });   /* kick accented on step 5 */
+    eng_set_drum_lane(&eng, 0, 2, 42, 80, 1, 100, 0, 0, 3, 1, 0, NULL);           /* hat: E(1,3), a 3-step lane */
     eng_play(&eng, 1);
     const double step = SR * 60.0 / (120.0 * 4.0);
     run_blocks((int)(step * 16 / BLOCK) - 2);                                    /* one bar, not the next downbeat */
@@ -1228,7 +1228,7 @@ static void test_drum(void) {
     eng_set_drum(&eng, 0, 1, 40);
     eng_set_drum_hit(&eng, 0, 0, 0, 1, 120, 1, 0, 0, 100, 1, 0);
     eng_set_drum_hit(&eng, 0, 0, 4, 1, 120, 1, 0, 0, 100, 1, 0);
-    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, 0, 0, 0, 0, 1ull << 4);
+    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, 0, 0, 0, 0, (uint64_t[]){ 1ull << 4, 0 });
     eng_play(&eng, 1);
     run_blocks((int)(step * 8 / BLOCK));
     int vs[2] = { 0, 0 }, na = 0;
@@ -1238,7 +1238,7 @@ static void test_drum(void) {
     reset(ENG_SRC_INTERNAL);
     eng_set_drum(&eng, 0, 1, 0);
     for (int i = 0; i < 16; i++) eng_set_drum_hit(&eng, 0, 0, i, 1, 100, 1, 0, 0, 100, 1, 0);
-    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 1, 0, 0, 0, 0, 0);
+    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 1, 0, 0, 0, 0, NULL);
     eng_play(&eng, 1);
     run_blocks((int)(step * 16 / BLOCK));
     CHECK(drum_count(36, NULL) == 0);
@@ -1247,7 +1247,7 @@ static void test_drum(void) {
     reset(ENG_SRC_INTERNAL);
     eng_set_drum(&eng, 0, 1, 0);
     eng_set_drum_hit(&eng, 0, 0, 4, 1, 100, 1, 0, 0, 100, 1, 0);
-    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, -12, 0, 0, 0, 0);
+    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, -12, 0, 0, 0, NULL);
     eng_play(&eng, 1);
     run_blocks((int)(step * 6 / BLOCK));
     long at = -1;
@@ -1256,7 +1256,7 @@ static void test_drum(void) {
     /* a Euclid hit's own velocity; moving the hits (new pattern) clears it */
     reset(ENG_SRC_INTERNAL);
     eng_set_drum(&eng, 0, 1, 0);
-    eng_set_drum_lane(&eng, 0, 3, 39, 100, 1, 100, 0, 0, 4, 2, 0, 0);   /* x.x. */
+    eng_set_drum_lane(&eng, 0, 3, 39, 100, 1, 100, 0, 0, 4, 2, 0, NULL);   /* x.x. */
     const int32_t ev[4] = { 0, 0, 55, 0 };
     eng_set_drum_evel(&eng, 0, 3, 0, ev, 4);
     eng_play(&eng, 1);
@@ -1264,12 +1264,12 @@ static void test_drum(void) {
     int vv[4], nv = 0;
     for (int i = 0; i < nwire && nv < 4; i++) if ((wire[i].p[1] & 0xF0) == 0x90 && wire[i].p[2] == 39) vv[nv++] = wire[i].p[3];
     CHECK(nv == 2 && vv[0] == 100 && vv[1] == 55);
-    eng_set_drum_lane(&eng, 0, 3, 39, 100, 1, 100, 0, 0, 4, 2, 1, 0);   /* rotated: cleared */
+    eng_set_drum_lane(&eng, 0, 3, 39, 100, 1, 100, 0, 0, 4, 2, 1, NULL);   /* rotated: cleared */
     CHECK(eng.tracks[0].drum.lane[3].evel[2] == 0);
     reset(ENG_SRC_INTERNAL);
     eng_set_drum(&eng, 0, 1, 0);
     eng_set_drum_hit(&eng, 0, 0, 4, 1, 100, 1, 0, 0, 100, 1, 0);
-    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, -12, 0, 0, 0, 0);
+    eng_set_drum_lane(&eng, 0, 0, 36, 100, 1, 100, 0, -12, 0, 0, 0, NULL);
     /* off: back to the steps; clear empties the lanes */
     eng_drum_clear(&eng, 0);
     CHECK(!eng.tracks[0].drum.lane[0].hits[4].on);
@@ -1668,7 +1668,131 @@ static void test_gtrans(void) {
     eng_set_gtrans(&eng, 0);
 }
 
+/* Motion: a transpose lands on its step and holds (a step without a value
+ * keeps the last), Stop puts the live value back; a CC knob's value goes out
+ * on its step and glides to the next step's; a lane the hand holds waits. */
+static void test_motion(void) {
+    reset(ENG_SRC_INTERNAL);
+    const int32_t c = 60;
+    for (int i = 0; i < 4; i++) eng_set_step(&eng, 0, i, 100, 1, 0, 0, 100, 1, 0, &c, 1);
+    eng_set_loop(&eng, 0, 0, 4);
+    const int32_t up2 = 2, none = ENG_MOT_NONE;
+    eng_set_motion(&eng, 0, ENG_MOT_TRANS, 2, &up2, 1);
+    CHECK(eng.tracks[0].mot_on == (1u << ENG_MOT_TRANS));
+    const int32_t cc[2] = { 0, 100 };
+    eng_set_motion(&eng, 0, ENG_MOT_CC0 + 3, 0, cc, 2);
+    eng_set_motion_cc(&eng, 0, 3, 21, -1, -1);
+    eng_play(&eng, 1);
+    run_blocks((int)(SR * 1.1 / BLOCK));          /* a little over 8 steps at 120 BPM */
+    int notes[16], nn = 0, ccs[400], nc = 0;
+    for (int i = 0; i < nwire; i++) {
+        if (wire[i].p[1] == 0x90 && nn < 16) notes[nn++] = wire[i].p[2];
+        if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21 && nc < 400) ccs[nc++] = wire[i].p[3];
+    }
+    CHECK(nn >= 8);
+    CHECK(notes[0] == 60 && notes[1] == 60 && notes[2] == 64 && notes[3] == 60);   /* C major: 2 scale steps = E; then back to its own (0) */
+    CHECK(notes[4] == 60 && notes[6] == 64 && notes[7] == 60);   /* every pass the same */
+    CHECK(nc > 10 && ccs[0] == 0);
+    int mono = 1, hit100 = 0;
+    for (int k = 1; k < nc; k++) { if (ccs[k] < ccs[k - 1] && ccs[k] != 0) mono = 0; if (ccs[k] == 100) hit100 = 1; }
+    CHECK(hit100 && mono);                         /* 0 glides up to 100 over step 1 (then 0 again on the next pass) */
+    eng_play(&eng, 0);
+    CHECK(eng.ktrans[0] == 0);                     /* Stop: the live transpose back */
+    /* the song keyboard's lane: this track's in place of the live one; a CC's own value where nothing is recorded */
+    eng_clear_motion(&eng, 0, -1);
+    eng_set_gtrans(&eng, 1);
+    const int32_t s3 = 3;
+    eng_set_motion(&eng, 0, ENG_MOT_SONG, 1, &s3, 1);
+    eng_set_motion(&eng, 0, ENG_MOT_CC0 + 3, 0, cc, 1);
+    eng_set_motion_cc(&eng, 0, 3, 21, -1, 50);
+    nwire = 0;
+    eng_play(&eng, 1);
+    run_blocks((int)(SR * 0.6 / BLOCK));
+    nn = 0; nc = 0;
+    for (int i = 0; i < nwire; i++) {
+        if (wire[i].p[1] == 0x90 && nn < 16) notes[nn++] = wire[i].p[2];
+        if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21 && nc < 400) ccs[nc++] = wire[i].p[3];
+    }
+    CHECK(nn >= 3 && notes[0] == 62 && notes[1] == 65 && notes[2] == 62);   /* gtrans 1 = D; the lane's 3 = F on step 2 only */
+    CHECK(nc >= 2 && ccs[0] == 0 && ccs[1] == 50);  /* step 1 recorded, step 2: the knob's own */
+    eng_play(&eng, 0);
+    CHECK(eng.msong_on == 0);
+    eng_set_gtrans(&eng, 0);
+    /* the hand holds the CC lane: none of its motion goes out */
+    eng_motion_hold(&eng, 0, 1 << 3);
+    nwire = 0;
+    eng_play(&eng, 1);
+    run_blocks((int)(SR * 0.6 / BLOCK));
+    int held = 0;
+    for (int i = 0; i < nwire; i++) if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21) held++;
+    CHECK(held == 0);
+    eng_play(&eng, 0);
+    eng_clear_motion(&eng, 0, -1);
+    CHECK(eng.tracks[0].mot_on == 0 && eng.tracks[0].mot[ENG_MOT_TRANS][2] == ENG_MOT_NONE);
+    (void)none;
+}
+
+/* Pass capture: the last whole pass as it went out (transposed, the
+ * probability rolls as they fell), at its places without the swing; a nudge
+ * kept; CC knob values logged by step. */
+static void test_pass_capture(void) {
+    reset(ENG_SRC_INTERNAL);
+    const int32_t c = 60, d = 62;
+    eng_set_step(&eng, 0, 0, 100, 2, 0, 0, 100, 1, 0, &c, 1);
+    eng_set_step(&eng, 0, 1, 90, 2, 0, 0, 50, 1, 0, &d, 1);     /* 50%: whatever fell */
+    eng_set_step(&eng, 0, 2, 100, 1, 0, 0, 100, 1, 0, &c, 0);   /* (reset fills every step: empty) */
+    eng_set_step(&eng, 0, 3, 80, 2, 6, 0, 100, 1, 0, &c, 1);    /* nudged a quarter step late */
+    eng_set_loop(&eng, 0, 0, 4);
+    eng_set_swing(&eng, 66);
+    eng_set_ktrans(&eng, 0, 1);                                  /* the keyboard: up a scale step */
+    eng_play(&eng, 1);
+    run_blocks((int)(SR * 0.5 * 2.6 / BLOCK));                   /* 4 steps = 0.5 s: past 2 passes */
+    eng_pass_cc(&eng, 0, 74, -1, 33);
+    eng_pass_snap(&eng, 0);
+    CHECK(eng.snap.ok && eng.snap.track == 0);
+    CHECK(eng.snap.plen == 4 * 6 * ENG_PASS_U);
+    const eng_pass_t *p = &eng.snap.p;
+    int saw0 = 0, saw3 = 0;
+    for (int i = 0; i < p->n; i++) {
+        const eng_pass_note_t *n = &p->note[i];
+        if (n->u == 0) { saw0 = 1; CHECK(n->note == 62 && n->vel == 100); }         /* C + a scale step = D */
+        else if (abs(n->u - (3 * 6 * ENG_PASS_U + 6 * 6 * ENG_PASS_U / 24)) <= 1) { saw3 = 1; CHECK(n->note == 62); }   /* step 4, its nudge, no swing */
+        else CHECK(abs(n->u - 1 * 6 * ENG_PASS_U) <= 1 && n->note == 64);     /* step 2 (if it fell): on the step, not swung */
+        CHECK(n->len > 0 && n->len <= 2 * 3 * ENG_PASS_U + 1);                /* a 1/16 (two 32nds) */
+    }
+    CHECK(saw0 && saw3);
+    eng_play(&eng, 0);
+    eng_pass_snap(&eng, 0);                                      /* stopped: the last pass heard is still there */
+    CHECK(eng.snap.ok);
+    {   /* a CC knob turned: logged on its step */
+        eng_play(&eng, 1); run_blocks((int)(SR * 0.6 / BLOCK));
+        eng_pass_cc(&eng, 0, 74, -1, 33); eng_pass_cc(&eng, 0, 74, -1, 40);   /* the same step: the last value */
+        run_blocks((int)(SR * 1.0 / BLOCK));
+        eng_pass_snap(&eng, 0);
+        int found = 0;
+        for (int i = 0; i < eng.snap.p.ncc; i++) if (eng.snap.p.cc[i].num == 74) { found++; CHECK(eng.snap.p.cc[i].val == 40); }
+        CHECK(found <= 1);
+        eng_play(&eng, 0);
+    }
+    eng_set_swing(&eng, 50);
+    eng_set_ktrans(&eng, 0, 0);
+    /* not a whole pass yet: armed, taken when the next one ends */
+    reset(ENG_SRC_INTERNAL);
+    eng_set_step(&eng, 0, 0, 100, 2, 0, 0, 100, 1, 0, &c, 1);
+    eng_set_loop(&eng, 0, 0, 4);
+    eng_play(&eng, 1);
+    run_blocks((int)(SR * 0.2 / BLOCK));
+    const int id = eng.snap.id;
+    eng_pass_snap(&eng, 0);
+    CHECK(eng.snap.id == id && eng.pass_arm == 0);
+    run_blocks((int)(SR * 0.5 / BLOCK));
+    CHECK(eng.snap.id == id + 1 && eng.snap.ok && eng.snap.p.n == 4);   /* (reset's C on every step) */
+    eng_play(&eng, 0);
+}
+
 int main(void) {
+    test_pass_capture();
+    test_motion();
     test_gtrans();
     test_follow();
     test_choke();

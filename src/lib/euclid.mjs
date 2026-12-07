@@ -41,11 +41,11 @@ export function rotate(pattern, r) {
  * length, and hits muted by hand. */
 export const EUC_MAX_STEPS = 64;      /* 4 pages */
 
-/* Muted steps: a list of step numbers (up to 64: past JS's 32-bit masks). As
- * the DSP wants them: four 16-bit pieces, low first. */
-export function maskPieces(list) {
-    const p = [0, 0, 0, 0];
-    for (const i of list) if (i >= 0 && i < 64) p[i >> 4] |= 1 << (i & 15);
+/* Muted steps: a list of step numbers (up to `bits`: past JS's 32-bit masks).
+ * As the DSP wants them: 16-bit pieces, low first (64 bits: four). */
+export function maskPieces(list, bits = 64) {
+    const p = new Array(bits >> 4).fill(0);
+    for (const i of list) if (i >= 0 && i < bits) p[i >> 4] |= 1 << (i & 15);
     return p;
 }
 export function toggleMuted(list, i) { return list.includes(i) ? list.filter((x) => x !== i) : [...list, i].sort((a, b) => a - b); }

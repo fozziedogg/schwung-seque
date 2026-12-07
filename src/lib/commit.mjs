@@ -5,7 +5,7 @@
  * DSP plays them (arp.c, euclid.c, gen_tick), then placed on the track's grid.
  */
 
-import { ARP_PATTERNS, ARP_SPEEDS, SPEEDS, STEPS, RATCHET_MAX, nearestLength } from "./model.mjs";
+import { ARP_PATTERNS, ARP_SPEEDS, SPEEDS, STEPS, RATCHET_MAX, LEN_INF, nearestLength } from "./model.mjs";
 import { transposeInScale, SCALES } from "./scales.mjs";
 import { BOOLS, voicePattern } from "./euclid.mjs";
 import { createRng } from "./generate.mjs";
@@ -156,6 +156,33 @@ export function arpEvents(tr, root, scale, step = (s) => ({ notes: tr.steps[s], 
     return { events: out, pulses: tr.length * pps };
 }
 
+/* A latched arp (the pads' notes, playing on their own) over `pulses` from
+ * the loop's start, as the engine plays it: the track's pattern / range /
+ * Steps, TUNE (shift, scale steps), EVOL / SHIZ inside its rounds. */
+export function arpLatchEvents(tr, notes, vel, shift, root, scale, pulses, evol = null, shiz = null) {
+    const a = tr.arp, spd = ARP_SPEEDS[a.spd].pps;
+    const gate32 = Math.max(1, Math.round(spd * a.gate / 100 / PULSES_32ND));
+    const out = [];
+    if (!notes.length) return { events: out, pulses };
+    const ns = notes.slice(0, 16), rnd = createRng(1);
+    const m = Math.min(ns.length, 8) * Math.max(1, a.range);
+    const period = arpCycleLen(a.ptrn, m) * (a.dist && a.steps > 1 ? a.steps : 1);
+    for (let j = 0; j * spd < pulses; j++) {
+        let note = arpNote(ns, a.ptrn, a.range, a.dist, a.steps, root, scale, j, rnd);
+        const place = j % period, round = Math.trunc(j / period);
+        if (evol && evol.amount && note >= 0) note = arpEvolve(note, ns, place, evol.amount, arpDriftSeed(evol.seed, place, round, evol.drift || 0), root, scale);
+        if (note >= 0 && shift) { const t = transposeInScale([note], root, scale, shift); note = t ? t[0] : note; }
+        if (note < 0) continue;
+        const sh = arpShiz(shiz ? shiz.amount : 0, shiz ? shiz.seed >>> 0 : 0, place, period, round, vel);
+        if (sh.skip) continue;
+        if (sh.oct && note + 12 * sh.oct >= 0 && note + 12 * sh.oct <= 127) note += 12 * sh.oct;
+        const len32 = Math.max(1, Math.round(gate32 / sh.hits));
+        for (let h = 0; h < sh.hits; h++)
+            out.push({ p: j * spd + Math.round((spd * h) / sh.hits), notes: [note], vel: h ? Math.max(1, Math.trunc((sh.vel * (100 - 12 * h)) / 100)) : sh.vel, len32 });
+    }
+    return { events: out, pulses };
+}
+
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 const lcm = (a, b) => (a / gcd(a, b)) * b;
 
@@ -297,4 +324,48 @@ export function eucSpice(spice, k, voice, p, hit, e) {
     }
     if (fill > 0 && strong <= 0.2 && e.rat <= 1 && r[5] < f32(f32(fill * 0.2) * where)) return false;
     return true;
+}
+
+/* ---- Pass capture (Shift + Record): what the engine logged for a track's
+ * last whole pass (engine.c pass_note / eng_pass_cc), back into steps ----
+ * notes: [{ u, len, note, vel }]: u = place from the pass's start in 1/24
+ * pulses (swing / GROOVE left out), len in 1/24 pulses (-1 = INF). Each
+ * note goes on its nearest step, the rest a nudge (24ths of a step); a note
+ * heard again on its step = a ratchet (the engine logs every hit at the first's place). -> Map(step -> { notes, vel, len, nud, rat }) */
+export const PASS_U = 24;
+export function passToSteps(notes, pps, maxSteps = STEPS) {
+    const su = pps * PASS_U, steps = new Map(), hits = new Map();
+    for (const e of notes.slice().sort((a, b) => a.u - b.u)) {
+        let k = Math.round(e.u / su);
+        if (k < 0) k = 0;                                /* an early note of the first step */
+        if (k >= maxSteps) continue;
+        const nud = Math.max(-12, Math.min(12, Math.round((e.u - k * su) / pps)));
+        const len32 = e.len < 0 ? LEN_INF : Math.max(1, Math.round(e.len / (3 * PASS_U)));
+        const s = steps.get(k);
+        if (!s) { steps.set(k, { notes: [e.note], vel: e.vel, len: len32, nud, rat: 1 }); hits.set(k, new Map([[e.note, 1]])); continue; }
+        const h = hits.get(k);
+        if (h.has(e.note)) {                             /* again on its step: a ratchet */
+            const n = h.get(e.note) + 1;
+            h.set(e.note, n);
+            s.rat = Math.min(RATCHET_MAX, Math.max(s.rat, n));
+        } else if (s.notes.length < 8) { s.notes.push(e.note); s.notes.sort((a, b) => a - b); h.set(e.note, 1); }
+    }
+    for (const s of steps.values()) s.len = s.len === LEN_INF ? LEN_INF : nearestLength(s.len * s.rat);   /* (a ratchet's hits share its length) */
+    return steps;
+}
+/* CC values logged (one a step: the last) onto the knobs that send them:
+ * ccs [{ u, num, ch }], knobs [{ num, ch }] -> { "cc<k>": [value or null per step] } */
+export function passToCcLanes(ccs, knobs, pps, maxSteps = STEPS) {
+    const su = pps * PASS_U, out = {};
+    for (const c of ccs.slice().sort((a, b) => a.u - b.u)) {
+        const k = knobs.findIndex((s) => s.num === c.num && ((s.ch === undefined || s.ch < 0) ? -1 : s.ch) === c.ch);
+        if (k < 0) continue;                             /* not one of the track's knobs */
+        let i = Math.round(c.u / su);
+        if (i < 0) i = 0;
+        if (i >= maxSteps) continue;
+        const key = "cc" + k;
+        if (!out[key]) out[key] = new Array(STEPS).fill(null);
+        out[key][i] = c.val;
+    }
+    return out;
 }

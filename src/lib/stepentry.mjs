@@ -1,5 +1,5 @@
 /*
- * Step entry (Shift + Record, Notes / Chords / Arp): play a note or chord,
+ * Step entry (hold Record + Play, Notes / Chords / Arp): play a note or chord,
  * it goes on the cursor step and the cursor moves on. Pure cursor maths
  * here; ui.js does the buttons. Unit-tested.
  *

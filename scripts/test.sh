@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "== node tests"
-node --test tests/*.test.mjs
+node --import ./tests/support/register.mjs --test tests/*.test.mjs
 
 echo "== dsp tests"
 mkdir -p build

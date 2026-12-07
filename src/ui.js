@@ -15,7 +15,7 @@ import { createOutbox, encodeCommand, parseStatus } from "./lib/protocol.mjs";
 import { createLedSurface, MODE_BUTTON_CCS } from "./lib/leds.mjs";
 import {
     TRACKS, STEPS, PAGE, PAGES, trackColor, trackDim, createTracks, createChordCapture,
-    createStepHold, sessionPadTrack, noteName,
+    createStepHold, LONG_HOLD_MS, sessionPadTrack, noteName,
     LENGTH_DEFAULT, VELOCITY_DEFAULT, STEP_FIELDS, stepLength, NUDGE_MAX, CONDITIONS, PROBS, RATCHET_MAX, RVEL_STEP, resetStepValues, SPEEDS, SPEED_DEFAULT, OUTPUTS, DIRECTIONS, dirIndex, TRANSPOSE_MAX,
     ARP_PATTERNS, ARP_SPEEDS, ARP_DEFAULTS, LEN_INF, nearestLength, defaultCcSlot, signed, createTrack, nudgeLabel } from "./lib/model.mjs";
 import {
@@ -32,7 +32,7 @@ import {
     MODE_NOTES, MODE_ARP, MODE_EUCLID, MODE_GEN, MODE_POLY, MODE_DRUM,
 } from "./lib/knobview.mjs";
 import {
-    DRUM_LANES, ACCENT_DEFAULT, laneNote, padLane, laneSet, selectLane, laneHasHits, kitHasContent, lanePattern, accentSteps,
+    DRUM_LANES, ACCENT_DEFAULT, laneNote, laneOut, laneOfNote, notesToKit, notesSet, applyDrumMap, oneSound, layoutEmpty, TYPE_DRUM, TYPE_KIT, padLane, laneSet, selectLane, laneHasHits, kitHasContent, lanePattern, accentSteps,
     laneArgs, hitArgs, spicedLane, bakeEuclid, drumDefaults, laneDefaults, ROLES, ROLE_TIGHT, HUM_MAX, eucHitAt, eucVelSteps,
     padTool, padVels, padRolls, DRUM_VELS, ROLL_RATES, CHOKES, nudgeLane,
 } from "./lib/drum.mjs";
@@ -43,14 +43,14 @@ import { createLoopEdit } from "./lib/loopedit.mjs";
 import { BOOLS, PLAY_MODES, voicePattern, EUC_MAX_STEPS, EUC_VOICE_DEFAULTS, copyVoice, maskPieces, toggleMuted } from "./lib/euclid.mjs";
 import { generateLine, GEN_DEFAULTS, GEN_LIMITS, GEN_LINE_DEFAULTS } from "./lib/generate.mjs";
 import { playedStep } from "./lib/mutate.mjs";
-import { DEVICES, deviceOf, paramOf, deviceSlots, stepParam, DEVICE_FILE, deviceList, setDevices } from "./lib/devices.mjs";
+import { DEVICES, deviceOf, paramOf, deviceSlots, stepParam, DEVICE_FILE, deviceList, setDevices, drumName } from "./lib/devices.mjs";
 import { LFO_SHAPES, LFO_DESTS, LFO_SYNC_RATES, LFO_FREE_RATES, lfoArgs, lfoDefaults, lfoRateLabel, lfoShape } from "./lib/lfo.mjs";
 import { polyDefaults, polyCleared, polyFires, polyCycle, polyEvents, POLY_DIV_MAX, polyStepVel, POLY_DEFAULTS, polyEvolved } from "./lib/poly.mjs";
 const POLY_DEFAULTS_VEL = POLY_DEFAULTS.vel;
 import { decodeRecEvent } from "./lib/recev.mjs";
 import { chordSteps, CHORD_REST, HARM_MAX, PHRASES, notesCentre, rangeLabel, stepRange, RANGE_MIN, RANGE_MAX } from "./lib/follow.mjs";
 import { makeEvolution, evolveLine, seededRun, driftRun, changedSteps, EVOL_STEP } from "./lib/evolve.mjs";
-import { arpEvents, euclidEvents, euclidCycle, genEvents, genCycle, eventsToSteps } from "./lib/commit.mjs";
+import { arpEvents, arpLatchEvents, euclidEvents, euclidCycle, genEvents, genCycle, eventsToSteps, passToSteps, passToCcLanes } from "./lib/commit.mjs";
 import { groupOf, switchGroup, emptySet } from "./lib/seqsets.mjs";
 import { pageOf, loopLastPage, maxPage, pageExists } from "./lib/pages.mjs";
 import { arpAutoLen, arpAutoSteps } from "./lib/arplen.mjs";
@@ -58,6 +58,9 @@ import { storedNote, writeRecordedNote, eraseNotes } from "./lib/record.mjs";
 import { SHIFT_STEPS, PAGE_STEP, ICON_FIRST, shiftStepAvailable } from "./lib/shiftsteps.mjs";
 import { ENTRY_ADVANCES, advance, entryLength } from "./lib/stepentry.mjs";
 import { sessionKeyOf, STUTTER_PAD, STUTTER_RATES, STUTTER_DEFAULT, REPEAT_RATES, REPEAT_DEFAULTS, REPEAT_PADS, FILL_PAD, LFO_ON_PAD, LFO_DEST_PAD, FOLLOW_PAD, EVOL_PAD, SPICE_PAD, SLOT_PADS_FIRST, keyOf, keyTranspose, createKeyHold, KB_OCT_MIN, KB_OCT_MAX, KB_LOCK_MAX, moveSendsClock, MOVE_SETTINGS } from "./lib/perform.mjs";
+import { motLane, roleKey, clearMotion, hasMotion, anyMotion, motionCommands } from "./lib/motion.mjs";
+import { createSpeaker } from "./lib/speech.mjs";
+import { announce } from "/data/UserData/schwung/shared/screen_reader.mjs";   /* Schwung's screen reader (the Move speaks) */
 import { SLOTS, createPats, isEmptyPattern, clonePattern, keepTrack, blankPattern, slotContent, slotUsed } from "./lib/patterns.mjs";
 
 const C_OFF = 0, C_WHITE = 120, C_LIGHTGREY = 118, C_DARKGREY = 124;
@@ -93,6 +96,11 @@ let ccAll = false;                /* double-tapped Shift: all 8 knobs = the trac
 const C_CCALL = 10;               /* the knob rings in CC mode */
 let layerFlashUntil = 0;
 /* A CC knob: send its value (a device parameter on a fixed channel goes there). */
+/* Motion: track t's lanes (all of them, fresh), and what its CC knobs' motion sends. */
+function sendMotion(t) { for (const [op, a] of motionCommands(tracks[t], t)) dsp(op, a); }
+function sendMotionCc(t, k = -1) {   /* (only a track with motion needs it; k: one knob) */
+    tracks[t].cc.forEach((s, i) => { if (k < 0 || k === i) dsp("mcc", [t, i, s.num, s.ch >= 0 ? s.ch : -1, s.val]); });   /* (its value: where nothing's recorded) */
+}
 function sendCcSlot(t, slot) { if (slot.ch >= 0) dsp("ccc", [t, slot.ch, slot.num, slot.val]); else dsp("cc", [t, slot.num, slot.val]); }
 /* Who the pads play for: nobody in Session view, or in Performance (unless a step is held). */
 /* Playing with a step held (any mode): the pads only set the step's notes, they
@@ -138,6 +146,7 @@ function padsTarget() {
 /* The pads' arp notes (held or latched), per track, as the DSP has them: lit
  * on the pads in Arp's colour. */
 const arpLive = Array.from({ length: 16 }, () => []);
+const arpLiveVel = new Array(16).fill(100);   /* the held / latched arp's velocity (as the pads played it; Capture) */
 const arpShiftPads = new Set();   /* pads used with Shift (their release isn't the arp's) */
 const C_ARP = 21;                 /* Hot Magenta: Arp's colour (no track's) */
 let sentPadsTarget = null;
@@ -358,7 +367,7 @@ function applyCcPick() {
     const tr = tracks[sel], slot = tr.cc[ccPick.knob];
     if (slot && (ccPick.cc !== slot.num || ccPick.ch !== slot.ch)) {
         const x = paramOf(tr.device, ccPick.cc, ccPick.ch);
-        slot.num = x.cc; slot.ch = x.ch; slot.name = x.name; markDirty();
+        slot.num = x.cc; slot.ch = x.ch; slot.name = x.name; markDirty(); if (anyMotion(tr)) sendMotionCc(sel);
         showToast("K" + (ccPick.knob + 1) + ": " + x.name);
     }
     ccPick = null; needsDraw = true; paintLeds();
@@ -607,7 +616,7 @@ function setSessionLock(v) {
     paintLeds(); needsDraw = true;
 }
 function onSessionKey(i, on) {
-    if (on && deleteHeld) { deleteUsed = true; if (gTrans) setSessionLock(0); return; }
+    if (on && deleteHeld) { deleteUsed = true; if (gTrans) setSessionLock(0); return; }   /* Delete + a key: unlock */
     if (on && shift) { const v = keyTranspose(sessionKeyOf(i), sKbOct, scaleLen()); setSessionLock(v === gTrans ? 0 : v); return; }
     if (on) sKeyHold.press(i); else sKeyHold.release(i);
     sendSessionKeys();
@@ -618,6 +627,10 @@ function setSessionKbOctave(d) {
     if (o === sKbOct) return;
     sKbOct = o; sendSessionKeys(); showToast("SONG KEYBOARD OCT " + signed(sKbOct)); paintLeds();
 }
+/* The selected track muted: its Session pad and the Mute button blink. */
+const MUTE_BLINK_MS = 350;
+function muteBlinkOn() { return Math.floor(Date.now() / MUTE_BLINK_MS) % 2 === 0; }
+let muteBlinkWas = -1;
 function sessionPadColor(i) {
     if (i === STUTTER_PAD) return gStutOn ? C_WHITE : C_PERFORMANCE_DIM;
     const k = sessionKeyOf(i);
@@ -637,7 +650,8 @@ function applyMutation(t) {
     const tr = tracks[t];
     polyCache.delete(tr);
     if (tr.mode === MODE_ARP) { tr.mut = tr.mut2 = null; return; }   /* Arp: EVOL changes notes inside its runs (the engine), its chords stay */
-    const amt = evolAmt(tr);                             /* (+ Session EVOL+) */
+    const own = evolAmt(tr);                             /* (+ Session EVOL+) */
+    const amt = own;
     tr.mut = amt ? makeEvolution(tr.steps, tr.evo, tr.start, tr.length, evoRun(t), 0, amt, root, scale) : null;   /* EVOL: this run's layer */
     /* A-B-A-C: C is a second variation, same strength, another family */
     tr.mut2 = amt && mutMode === 2 ? makeEvolution(tr.steps, tr.evo, tr.start, tr.length, evoRun(t), 1, amt, root, scale) : null;
@@ -1052,8 +1066,7 @@ function sendStep(t, i) {
     if (tr.mode === MODE_DRUM) {                         /* Drum: the selected lane's hit (its accents follow its hits) */
         const k = tr.drum.sel;
         if (tr.spice && tr.drum.lanes[k].hits === 0) {   /* SPICE: a hit moves its neighbours' dice too: the lane again */
-            const set = spicedLane(heard(tr), k, tr);
-            for (let j = 0; j < STEPS; j++) dsp("dh", hitArgs(set, t, k, j));
+            sendLaneHits(t, k, spicedLane(heard(tr), k, tr));
         } else dsp("dh", hitArgs(tr, t, k, i));
         if (tr.drum.lanes[k].acnt) dsp("dln", laneArgs(tr, t, k));
         paintLeds(); needsDraw = true;
@@ -1175,7 +1188,7 @@ function onLoopButton(down) {
     if (loopTurnedOn && loopMode && (loopUsed || Date.now() - loopPressAt >= LOOP_HOLD_MS)) setLoopMode(false);
 }
 
-/* Loop mode: the pages sit on step buttons 13-16 (user, 2026-11-27). */
+/* Loop mode: the pages sit on the last step buttons: 9-16 for 8 pages. */
 const LOOP_PAGE_FIRST = PAGE - PAGES;
 function onLoopStep(i) {
     loopUsed = true;
@@ -1199,6 +1212,10 @@ let copySrcHeld = -1;             /* first source step, while still held */
 let extendTarget = -1;            /* the step pressed to stretch a held step's length to */
 /* More filled steps pressed while one is held: they join it, so knobs and arrows edit them all (Move). */
 const heldMore = new Set();
+/* Steps pressed together (within this of the first), or while an empty step
+ * is held: each a tap of its own (toggled when let go), as if pressed alone. */
+const STEP_TOGETHER_MS = 150;
+const stepTaps = new Map();       /* step -> when pressed */
 function heldSteps() { return hold.held < 0 ? [] : [hold.held, ...[...heldMore].filter((x) => x !== hold.held)]; }
 
 /* Loop mode + Copy: the step buttons are pages. The first page pressed is
@@ -1318,6 +1335,7 @@ function clearWholeTrack(t) {
     tr.poly = polyCleared();
     tr.drum = drumDefaults();                            /* the live steps (lane 1's) were emptied above */
     tr.trans = 0; tr.mutAmt = 0; tr.spice = 0;
+    if (clearMotion(tr)) dsp("mclr", [t, -1]);
     if (kbLock[t]) { kbLock[t] = 0; dsp("ktr", [t, 0]); }
     applyMutation(t);
     resendAll(t);
@@ -1489,7 +1507,7 @@ function updatePads() {
     if (tr.mode === MODE_DRUM) {
         /* Drum: the left 4x4 are the drums (Move's layout), the right 4x4 the
          * selected drum at 8 velocities (pvel) and 8 roll rates (prol) */
-        padMap = Array.from({ length: 32 }, (_, i) => { const pl = padLane(i); return laneNote(pl ? pl.lane : tr.drum.sel); });
+        padMap = Array.from({ length: 32 }, (_, i) => { const pl = padLane(i); return laneOut(tr, pl ? pl.lane : tr.drum.sel); });   /* USB: each drum's own note */
         padChords = [];
         for (let first = 0; first < 32; first += 8) dsp("pmap", [first, ...padMap.slice(first, first + 8)]);
         dsp("pstr", [0]);
@@ -1560,7 +1578,7 @@ function onModeButton(i) {
         togglePerformance(false);
         if (modeButtonOf(tr.mode) === i || !shift) return;   /* just back; changing mode needs Shift */
     }
-    if (tr.mode === MODE_DRUM) { showToast("DRUM KIT: TRACK SETTINGS > DEVICE", 1500); return; }   /* a Move kit plays drums only */
+    if (tr.mode === MODE_DRUM) { showToast(tr.output === 1 ? "DRUM KIT: TRACK SETTINGS > DEVICE" : "DRUM TRACK: TRACK SETTINGS > TYPE", 1500); return; }   /* a drum track plays drums only */
     if (i === 2 && tr.mode === MODE_EUCLID && !shift) { toggleVoice(); return; }   /* Euclid's own button, a tap: voice A <-> B (Shift + it: on to Gen) */
     if (i === 1 && tr.mode === MODE_ARP && !shift) i = -1;   /* Arp's own button, a tap: latch (not a mode change) */
     /* Changing mode takes Shift + the button (user, 2026-11-28: stray taps
@@ -1685,7 +1703,7 @@ function cycleOwner(tr) { return tr.mode === MODE_EUCLID ? tr.euc.v[eucVoice] : 
 function cycleHead(tr) { return tr.mode === MODE_EUCLID ? eucPlayhead(tr.euc.v[eucVoice]) : tr.mode === MODE_GEN ? genPlayhead(tr.gen) : -1; }
 function setCycleSteps(t, n) {
     const tr = tracks[t], o = cycleOwner(tr);
-    n = clamp(n, 1, STEPS);
+    n = clamp(n, 1, EUC_MAX_STEPS);                  /* Euclid and Gen: up to 4 pages of their own */
     if (!o || o.steps === n) return;
     o.steps = n;
     if (tr.mode === MODE_EUCLID) { o.hits = Math.min(o.hits, n); sendEuc(t); } else sendGen(t);
@@ -1795,8 +1813,41 @@ function onPolyStep(i, on) {
  * its pattern). Knobs: that drum's VELO LEN PROB, the kit's RATE, its Euclid
  * HITS STPS ROT, accents. */
 function drumOn(tr = tracks[sel]) { return tr.mode === MODE_DRUM; }
+/* A drum's name: a Move kit DRUM n; one sound its pitch (C3); a USB kit its
+ * device's name for the note (KICK), else DRUM n and its note (DRUM 1 C1). */
+function laneTitle(tr, k) {
+    if (tr.output === 1) return "DRUM " + (k + 1);
+    const n = laneOut(tr, k);
+    if (oneSound(tr)) return noteName(n);
+    return drumName(tr.device, n) || "DRUM " + (k + 1) + " " + noteName(n);
+}
+/* Track Type on a USB track (user 2026-12-05): MEL, DRUM (one sound at 16
+ * pitches, chromatic from C3 = 60) or KIT (16 sounds: 36 up, or the device's
+ * drum map): both the 16-pad drum layout (Drum mode), each pad a note on the
+ * track's channel. Into an empty kit the track's notes come along (DRUM:
+ * each on its own pitch's pad; KIT: each pitch a drum). DRUM <-> KIT keeps
+ * the hits, lays the unused pads out again. Nothing is lost: the notes wait,
+ * and MEL brings them back (the kit waits in turn). */
+function setUsbType(v) {
+    const tr = tracks[sel], now = tr.mode !== MODE_DRUM ? 0 : tr.dtype === TYPE_KIT ? 2 : 1;
+    if (v === now) return;
+    if (!v) { tr.dtype = 0; setMode(tr.b1); }
+    else if (now) {                                      /* DRUM <-> KIT: same hits */
+        tr.dtype = v; layoutEmpty(tr, deviceOf(tr.device).drums);
+        sendDrum(sel); updatePads(); showToast(v === TYPE_KIT ? "KIT: 16 SOUNDS" : "DRUM: ONE SOUND", 1500);
+    } else {
+        const made = notesToKit(tr, notesSet(tr), -1, v === TYPE_DRUM);
+        tr.dtype = v;
+        layoutEmpty(tr, deviceOf(tr.device).drums);       /* (the kit isn't live yet) */
+        if (tr.follow) { tr.follow = 0; sendFollow(sel); }   /* a drum doesn't follow */
+        if (kbLock[sel]) setKbLock(sel, 0);              /* nor transpose */
+        setMode(MODE_DRUM);
+        showToast(made ? made + (made === 1 ? " NOTE" : " NOTES") + " > DRUMS" : v === TYPE_KIT ? "KIT: 16 SOUNDS" : "DRUM: ONE SOUND", 1500);
+    }
+    sendHum(sel); sendLive(sel); markDirty(); paintLeds();
+}
 function isDrum(tr = tracks[sel]) { return isDrumTrack(tr); }
-function drumType(tr = tracks[sel]) { return tr.mode !== MODE_DRUM && tr.dtype === 1; }
+function drumType(tr = tracks[sel]) { return tr.mode !== MODE_DRUM ? tr.dtype === 1 : oneSound(tr); }   /* one ROLE for the track (Performance knob 1) */
 /* A MEL track's notes in today's key / scale (the nearest scale note, in
  * their order; what you wrote is kept, so switching back brings it back). */
 function inKey(tr, notes) { return isDrum(tr) ? notes.slice() : [...new Set(notes.map((n) => snapToScale(n, root, scale)))]; }
@@ -1841,6 +1892,13 @@ function sendDrum(t) {
         const set = spicedLane(heard(tr), k, laneSet(tr, k));   /* SHIZ (+ Session SHIZ+; none: the lane as written) */
         for (let i = 0; i < STEPS; i++) if (set.steps[i].length) dsp("dh", hitArgs(set, t, k, i));
     }
+}
+/* A whole lane's hits: the filled ones, then the rest off in one command
+ * (128 steps, 16 lanes: sending every step would flood the DSP). */
+function sendLaneHits(t, k, set) {
+    const on = [];
+    for (let i = 0; i < STEPS; i++) if (set.steps[i].length) { on.push(i); dsp("dh", hitArgs(set, t, k, i)); }
+    dsp("dlh", [t, k, ...maskPieces(on, STEPS)]);
 }
 /* A Euclidean lane's step under the playhead (it loops on its own length). */
 function drumEucHead(l) {
@@ -1961,11 +2019,13 @@ function paintDrumPads(col, dim) {
             else leds.pad(i, padsHeld[i] ? C_WHITE : tool.roll < 4 ? C_REPEAT_DIM : C_ROLL_T_DIM);
             continue;
         }
-        const l = d.lanes[pl.lane], note = laneNote(pl.lane);
+        const l = d.lanes[pl.lane], note = laneOut(tr, pl.lane);
         const has = l.hits > 0 || laneHasHits(tr, pl.lane);
+        const one = oneSound(tr);                        /* one sound (user 2026-12-05): its roots in the track colour, as every mode; the selected drum light grey */
         leds.pad(i, padsHeld[i] || soundingNote(note) ? C_WHITE  /* the kit's groove: every drum flashes as it plays */
-            : pl.lane === d.sel ? col
+            : pl.lane === d.sel ? (one ? C_LIGHTGREY : col)
             : l.mute ? C_OFF
+            : one && isRoot(note, root) ? col
             : has ? dim : C_DARKGREY);
     }
 }
@@ -1996,8 +2056,18 @@ function setView(v) {
     routePads();
 }
 
+/* A USB drum track's 16 notes an octave up / down (Up / Down), all or none. */
+function drumOctaveOk(tr, d) { return tr.drum.lanes.every((_, k) => { const n = laneOut(tr, k) + 12 * d; return n >= 0 && n <= 127; }); }
+function shiftDrumOctave(d) {
+    const tr = tracks[sel];
+    if (!drumOctaveOk(tr, d)) { showToast(d > 0 ? "DRUMS: HIGHEST" : "DRUMS: LOWEST"); return; }
+    for (let k = 0; k < DRUM_LANES; k++) { tr.drum.lanes[k].note = laneOut(tr, k) + 12 * d; sendDrumLane(sel, k); }
+    updatePads(); markDirty(); paintLeds(); needsDraw = true;
+    showToast("DRUMS " + (d > 0 ? "+" : "-") + "1 OCT: " + noteName(laneOut(tr, 0)) + "-" + noteName(laneOut(tr, DRUM_LANES - 1)));
+}
 function shiftOctave(d) {
     const tr = tracks[sel];
+    if (tr.mode === MODE_DRUM) { if (tr.output !== 1) shiftDrumOctave(d); return; }   /* a Move kit's pads are fixed */
     const o = clamp(tr.octave + d, OCTAVE_MIN, OCTAVE_MAX);
     if (o !== tr.octave) { tr.octave = o; updatePads(); }
 }
@@ -2186,8 +2256,15 @@ const MENU_PAGES = {
     },
     keys: { id: "keys", title: "KEYS & SCALES", items: [keyItem, scaleItem, layoutItem, chordSrcItem] },   /* Shift + Step 9 */
     lane: {                                          /* Drum: Shift + a drum pad, that drum's own settings */
-        id: "lane", get title() { return "DRUM " + (tracks[sel].drum.sel + 1); },
+        id: "lane", get title() { return laneTitle(tracks[sel], tracks[sel].drum.sel); },
         items: [
+            {
+                /* USB: the note this drum plays (a drum machine's pad, or a pitch of one voice); a Move kit's pads are fixed */
+                label: "Note", min: 0, max: 127, format: (v) => noteName(v) + " (" + v + ")",
+                visible: () => tracks[sel].output !== 1,
+                get: () => laneOut(tracks[sel], tracks[sel].drum.sel),
+                set: (v) => { const tr = tracks[sel]; tr.drum.lanes[tr.drum.sel].note = v; sendDrumLane(sel, tr.drum.sel); updatePads(); markDirty(); },
+            },
             {
                 /* the whole lane a little early or late (a laid-back snare): a fixed feel, hand and Euclid hits alike */
                 label: "Lane shift", min: -NUDGE_MAX, max: NUDGE_MAX,
@@ -2196,8 +2273,8 @@ const MENU_PAGES = {
                 set: (v) => { const tr = tracks[sel]; tr.drum.lanes[tr.drum.sel].shift = v; sendDrumLane(sel, tr.drum.sel); },
             },
             {
-                /* how HUM (Performance knob 7) treats this drum: kick tight, snare drags, hats drift hand to hand; Tight: never */
-                label: "Role", options: ROLES,
+                /* how HUM (Performance knob 7) treats this drum: kick tight, snare drags, hats drift hand to hand; Tight: never. One sound: the track's (Performance knob 1) */
+                label: "Role", options: ROLES, visible: () => !oneSound(tracks[sel]),
                 get: () => tracks[sel].drum.lanes[tracks[sel].drum.sel].role,
                 set: (v) => { const tr = tracks[sel]; tr.drum.lanes[tr.drum.sel].role = v; sendDrumLane(sel, tr.drum.sel); },
             },
@@ -2216,11 +2293,12 @@ const MENU_PAGES = {
             {
                 /* Track Type (user 2026-12-02): MEL moves with the key / scale; DRUM never does,
                  * and gets HUM + ROLE on Performance (no FOLLOW, no keyboard). Drum mode: always DRUM */
-                label: "Type", options: ["MEL", "DRUM"],
-                visible: () => tracks[sel].mode !== MODE_DRUM,
-                get: () => tracks[sel].dtype,
+                label: "Type", get options() { return tracks[sel].output !== 1 ? ["MEL", "DRUM", "KIT"] : ["MEL", "DRUM"]; },
+                visible: () => tracks[sel].output !== 1 || tracks[sel].mode !== MODE_DRUM,   /* a Move kit: Device */
+                get: () => (tracks[sel].output !== 1 ? (tracks[sel].mode === MODE_DRUM ? (tracks[sel].dtype === TYPE_KIT ? 2 : 1) : 0) : Math.min(1, tracks[sel].dtype)),
                 set: (v) => {
                     const tr = tracks[sel];
+                    if (tr.output !== 1) { setUsbType(v); return; }   /* USB: DRUM (one sound) / KIT = the 16-pad drum layout */
                     tr.dtype = v;
                     if (v && tr.follow) { tr.follow = 0; sendFollow(sel); }   /* a drum doesn't follow */
                     if (v && kbLock[sel]) setKbLock(sel, 0);    /* nor transpose */
@@ -2238,7 +2316,10 @@ const MENU_PAGES = {
                     if (v === 1 && tr.output !== 1) tr.usbCh = tr.midiCh;
                     tr.output = v; dsp("rout", [sel, OUTPUTS[v].bits]);
                     if (ch !== tr.midiCh) { tr.midiCh = ch; dsp("och", [sel, ch]); }
-                    if (v !== 1 && tr.mode === MODE_DRUM) setMode(tr.b1);   /* Drum plays Move kits only */
+                    if (tr.mode === MODE_DRUM) {                 /* a drum track stays one: a Move kit's pads 36 up, USB its drums' notes (a Move kit comes back a KIT) */
+                        if (v !== 1 && tr.dtype !== TYPE_DRUM) tr.dtype = TYPE_KIT;
+                        sendDrum(sel); sendHum(sel); updatePads();
+                    }
                     paintLeds();
                 },
             },
@@ -2254,7 +2335,12 @@ const MENU_PAGES = {
                 label: "Device", get options() { return DEVICES.map((d) => d.name); },   /* CC knob names and favourites: GENERIC + devices.json's */
                 visible: () => tracks[sel].output !== 1,              /* MOVE: Move's own knobs, no device */
                 get: () => Math.max(0, DEVICES.findIndex((d) => d.id === tracks[sel].device)),
-                set: (v) => { const tr = tracks[sel]; tr.device = DEVICES[v].id; tr.cc = deviceSlots(tr.device); paintLeds(); },
+                set: (v) => {
+                    const tr = tracks[sel];
+                    tr.device = DEVICES[v].id; tr.cc = deviceSlots(tr.device); if (anyMotion(tr)) sendMotionCc(sel);
+                    if (tr.mode === MODE_DRUM && !oneSound(tr) && DEVICES[v].drums.length) { applyDrumMap(tr, DEVICES[v].drums); sendDrum(sel); updatePads(); markDirty(); }   /* a KIT on a drum machine: its pads' notes */
+                    paintLeds();
+                },
             },
             {
                 /* MOVE: what the Move track is: melodic (MEL) or a drum kit (DRM = Drum mode) */
@@ -2369,14 +2455,14 @@ function drawPages(tr) {
     let pages = 0;
     for (let p = 0; p < PAGES; p++) if (pageExists(tr, p)) pages++;
     if (pages <= 1 && page === 0) return;
-    const y = 14;
+    const y = 14, pitch = top >= 4 ? 6 : 8, w = pitch - 1;   /* past 4 pages: narrower, so the label on the right still fits */
     for (let p = 0; p <= top; p++) {
-        const x = p * 8;
-        if (p === page) fill_rect(x, y, 7, 5, 1);
-        else if (pageExists(tr, p)) draw_rect(x, y, 7, 5, 1);
-        else fill_rect(x + 3, y + 2, 1, 1, 1);
+        const x = p * pitch;
+        if (p === page) fill_rect(x, y, w, 5, 1);
+        else if (pageExists(tr, p)) draw_rect(x, y, w, 5, 1);
+        else fill_rect(x + (w >> 1), y + 2, 1, 1, 1);
     }
-    const sx = (s) => pageOf(s) * 8 + Math.floor((s % PAGE) * 7 / PAGE);   /* a step's x on the row */
+    const sx = (s) => pageOf(s) * pitch + Math.floor((s % PAGE) * w / PAGE);   /* a step's x on the row */
     draw_line(sx(tr.start), y + 7, sx(tr.start + tr.length - 1), y + 7, 1);
     const h = playheadStep(sel);
     if (h >= 0) fill_rect(sx(h), y + 6, 1, 3, 1);
@@ -2502,9 +2588,11 @@ function paintLeds() {
             const t = sessionPadTrack(i);
             if (t < 0) { leds.pad(i, sessionPerf() ? perfPadColor(i) : sessionPadColor(i)); continue; }   /* a track's pad held: its Performance pads; else the song's keyboard, STUTTER */
             /* Dim at rest, bright for a moment when the track plays a note.
-             * Selected: light grey, white when it plays. Muted: off (selected + muted: dark grey). */
+             * Selected: light grey, white when it plays. Muted: off; selected +
+             * muted: blinks light grey / off (user 2026-12-05: a steady grey was too
+             * like the unmuted one). */
             const lit = Date.now() < flashUntil[t];
-            if (tracks[t].muted) leds.pad(i, t === sel ? C_DARKGREY : C_OFF);
+            if (tracks[t].muted) leds.pad(i, t === sel && muteBlinkOn() ? C_LIGHTGREY : C_OFF);
             else if (t === sel) leds.pad(i, lit ? C_WHITE : C_LIGHTGREY);
             else leds.pad(i, lit ? trackColor(t) : trackDim(t));
         }
@@ -2574,8 +2662,14 @@ function paintLeds() {
         for (const cc of [CC_UP, CC_DOWN, CC_LEFT, CC_RIGHT]) leds.button(cc, W_MED);
     } else {
         const kb = performanceOn && view === "note" && hold.held < 0;   /* Performance: the keyboard's octave */
+        const dtr = tracks[sel], drums = !kb && view === "note" && dtr.mode === MODE_DRUM;   /* a drum track: USB its notes' octave, a Move kit nothing */
+        if (drums) {
+            leds.button(CC_UP, dtr.output !== 1 && drumOctaveOk(dtr, 1) ? W_MED : W_OFF);
+            leds.button(CC_DOWN, dtr.output !== 1 && drumOctaveOk(dtr, -1) ? W_MED : W_OFF);
+        } else {
         leds.button(CC_UP, kb ? (kbOct >= KB_OCT_MAX ? W_OFF : kbOct > 0 ? W_BRIGHT : W_MED) : o >= OCTAVE_MAX ? W_OFF : o > OCTAVE_DEFAULT ? W_BRIGHT : W_MED);
         leds.button(CC_DOWN, kb ? (kbOct <= KB_OCT_MIN ? W_OFF : kbOct < 0 ? W_BRIGHT : W_MED) : o <= OCTAVE_MIN ? W_OFF : o < OCTAVE_DEFAULT ? W_BRIGHT : W_MED);
+        }
         /* Left / Right: lit while there is a page that way */
         const paging = view === "note" && !loopMode;
         const entering = !!entry && paging;              /* step entry: Left / Right move the cursor */
@@ -2584,7 +2678,7 @@ function paintLeds() {
     }
     leds.button(CC_SHIFT, shift ? W_BRIGHT : W_MED);
     paintIcons();
-    leds.button(CC_MUTE, muteHeld ? W_BRIGHT : W_MED);
+    leds.button(CC_MUTE, muteHeld || (tracks[sel].muted && muteBlinkOn()) ? W_BRIGHT : W_MED);   /* the selected track muted: blinks */
     leds.button(CC_DELETE, deleteHeld ? W_BRIGHT : W_MED);
     leds.button(CC_SESSION, view === "session" ? W_BRIGHT : W_MED);
     leds.button(CC_BACK, W_MED);
@@ -2692,7 +2786,10 @@ function knobShown() {
             bar: { kind: "uni", frac: (((status && status.bpm) || bpm10) - 300) / 2700 },
         };
     }
-    return describeKnob(k, knobCtx());
+    const d = describeKnob(k, knobCtx());
+    const mk = d && hold.held < 0 ? roleKey(roleOf(k), k) : null;
+    if (mk && hasMotion(tracks[sel], mk)) d.scope = "AUTO  " + d.scope;   /* recorded motion plays it (not while touched) */
+    return d;
 }
 
 /* Move-style knob screen: scope + track, name, big value, bar. */
@@ -2744,6 +2841,46 @@ function drawKnobOverlay(d) {
 
 /* Session view's cells: each track's mode in two letters (MODE_SHORT order). */
 const SESSION_TAGS = ["NT", "CH", "AR", "EU", "GN", "GR", "DR"];
+
+/* ---- Screen reader (Schwung's, when it's on): what the screen shows, said
+ * as it changes: where you are (track, mode, view, recording), the knob
+ * being touched or turned (its name and value with units), the Setup menus'
+ * rows, toasts, warnings and confirms. ---- */
+const speaker = createSpeaker((text) => announce(text));
+let speechOn = false, speechCheckAt = 0;
+function whereSpoken() {
+    if (moveLayer) return "MOVE'S KNOBS";
+    const tr = tracks[sel];
+    const parts = view === "session" ? ["SESSION", "T" + (sel + 1)]
+        : ["T" + (sel + 1), performanceOn ? "PERFORMANCE" : MODE_NAMES[tr.mode]];
+    if (tr.muted) parts.push("MUTED");
+    if (loopMode) parts.push("LOOP");
+    if (entry) parts.push("STEP ENTRY");
+    if (recState === "rec") parts.push("RECORDING"); else if (recState === "counting") parts.push("COUNT IN");
+    return parts.join(", ");
+}
+function speechTick() {
+    const now = Date.now();
+    if (now >= speechCheckAt) { speechCheckAt = now + 1000; speechOn = typeof tts_get_enabled !== "function" || !!tts_get_enabled(); }
+    if (!speechOn) { speaker.reset(); return; }      /* (turned on later: the current state is said) */
+    speaker.update("where", whereSpoken());
+    let confirm = "";
+    if (quitArmed()) confirm = "QUIT SEQUE? Click the jog to quit, Back to stay";
+    else if (resetArmed()) confirm = "RESET ALL? Every track and pattern. Click the jog to reset, Back to keep";
+    else if (renaming) { const c = renaming.name[renaming.pos]; confirm = "RENAME " + renaming.name.trim() + ", letter " + (!c || c === " " ? "space" : c); }
+    speaker.update("confirm", confirm);
+    const d = moveLayer || confirm ? null : knobShown();
+    speaker.update("scope", d ? d.scope : "");
+    speaker.update("knob", d ? d.name + ", " + d.value : "");
+    if (menu.open && !d && !confirm) {
+        const it = menu.rows()[menu.cursor];
+        speaker.update("menu", menu.page.title);
+        speaker.update("row", it ? it.label + ", " + menu.valueText(it) + (menu.editing ? ", EDITING" : "") : "");
+    } else { speaker.update("menu", ""); speaker.update("row", ""); }
+    speaker.update("toast", toast && now < toastUntil ? toast : "");
+    speaker.update("warning", warning && now < warningUntil ? warning.join(" ") : "");
+    speaker.flush(now);
+}
 
 function drawMenu() {
     print(0, 0, menu.page.title + (menu.page.id === "global" || menu.page.noTrack ? "" : " T" + (sel + 1)), 1);
@@ -2922,7 +3059,7 @@ function draw() {
             else drawPages(tr);
             const right = "DRUM" + (tr.speed !== SPEED_DEFAULT ? " " + SPEEDS[tr.speed].label : "");
             print(128 - text_width(right), 13, right, 1);
-            const name = "DRUM " + (d.sel + 1) + (l.mute ? " MUTED" : "");
+            const name = laneTitle(tr, d.sel) + (l.mute ? " MUTED" : "");
             const info = [l.hits > 0 ? "EUCLID " + l.hits + "/" + l.steps : "", l.acnt ? "ACCENT " + Math.min(l.acnt, drumHitCount(tr, d.sel)) : ""].filter(Boolean).join("  ");
             useFont(FONT_MID);
             print(Math.max(0, Math.floor((128 - text_width(name)) / 2)), info ? 18 : 21, name, 1);
@@ -3056,7 +3193,7 @@ function onKnob(i, delta) {
     switch (role) {
     case "vel":
         velocity = clamp(velocity + delta, 1, 127); markDirty();
-        if (tr.mode === MODE_ARP && tr.latch) dsp("avel", [sel, velocity]);   /* latched: the arp's velocity too */
+        if (tr.mode === MODE_ARP && tr.latch) { dsp("avel", [sel, velocity]); arpLiveVel[sel] = velocity; }   /* latched: the arp's velocity too */
         break;
     case "len": length = stepLength(length, delta, tr.mode === MODE_NOTES || tr.mode === MODE_CHORDS); markDirty(); break;   /* Notes / Chords: INF past the longest */
     case "trans": {
@@ -3115,6 +3252,7 @@ function onKnob(i, delta) {
         const v = clamp(slot.val + delta, slot.min, slot.max);
         if (v !== slot.val) {
             slot.val = v; sendCcSlot(sel, slot);
+            if (hasMotion(tr, "cc" + i)) sendMotionCc(sel, i);   /* its own value, between the recorded ones */
             if (tr.lfo.on && LFO_DESTS[tr.lfo.dest] === "CC" && lfoCcBase(sel) !== undefined) sendLfo(sel);   /* the LFO moves from here now */
         }
         break;
@@ -3124,7 +3262,7 @@ function onKnob(i, delta) {
         const l = tr.lfo;
         lfoPadUsed = true; lfoKnobShown = true;
         if (role === "lpol") { const u = delta > 0 ? 1 : 0; if (!lfoNoShape(l) && u !== l.uni) { l.uni = u; sendLfo(sel); markDirty(); } }
-        else { const sy = delta > 0 ? 0 : 1; if (sy !== l.sync) { l.sync = sy; sendLfo(sel); markDirty(); } }
+        else { const sy = delta > 0 ? 0 : 1; if (sy !== l.sync) { l.sync = sy; sendLfo(sel); if (hasMotion(tr, "lrate")) sendMotion(sel); markDirty(); } }
         break;
     }
     case "mvol": moveTrackVolume(delta); break;   /* a MOVE track: Shift + knob 1 = its Move track's volume */
@@ -3141,7 +3279,7 @@ function onKnob(i, delta) {
         if (v !== l[key]) { l[key] = v; sendLfo(sel); markDirty(); }
         break;
     }
-    case "trole": { const v = clamp(tr.trole + delta, 0, ROLES.length - 1); if (v !== tr.trole) { tr.trole = v; sendHum(sel); markDirty(); } break; }   /* a DRUM-type track's ROLE (sent as TIGHT while ROLE is off) */
+    case "trole": { const v = clamp(tr.trole + delta, 0, ROLES.length - 1); if (v !== tr.trole) { tr.trole = v; sendHum(sel); if (tr.mode === MODE_DRUM) for (let k = 0; k < DRUM_LANES; k++) sendDrumLane(sel, k); markDirty(); } break; }   /* a DRUM-type track's ROLE (sent as TIGHT while ROLE is off) */
     case "gevo": { const v = clamp(gEvol + delta * EVOL_STEP, 0, MUT_MAX); if (v !== gEvol) { gEvol = v; macroDirty = true; markDirty(); } break; }   /* Session: EVOL+ */
     case "gshz": { const v = clamp(gShiz + delta * 5, 0, 100); if (v !== gShiz) { gShiz = v; macroDirty = true; markDirty(); } break; }       /* Session: SHIZ+ */
     case "ghum": { const v = clamp(gHum + delta, 0, HUM_MAX); if (v !== gHum) { gHum = v; sendMacroHum(); markDirty(); } break; }           /* Session: HUM+ */
@@ -3327,6 +3465,8 @@ function resetKnob(i) {
     const tr = tracks[sel];
     const h = view === "note" ? hold.held : -1;
     const role = roleOf(i);
+    const mk = h < 0 ? roleKey(role, i) : null;          /* recorded motion on it: that goes first */
+    if (mk && hasMotion(tr, mk)) { clearMotion(tr, mk); dsp("mclr", [sel, motLane(mk)]); markDirty(); needsDraw = true; showToast("MOTION CLEARED"); return; }
     if (role === "pvel" && view === "note") {            /* GEARS: a held step back to the track's; Copy: all of them; else the track's to 100 */
         const p = tr.poly;
         if (polyHeld >= 0) p.svel[polyHeld >> 2][polyHeld & 3] = 0;
@@ -3386,7 +3526,7 @@ function resetKnob(i) {
         sendGen(sel);
     }
     else if (role === "cc") {                         /* Delete + touch a CC knob: back to its device default (parameter and value) */
-        tr.cc[i] = deviceSlots(tr.device)[i]; sendCcSlot(sel, tr.cc[i]); sendLfo(sel); markDirty();
+        tr.cc[i] = deviceSlots(tr.device)[i]; sendCcSlot(sel, tr.cc[i]); sendLfo(sel); if (anyMotion(tr)) sendMotionCc(sel); markDirty();
         showToast("K" + (i + 1) + ": " + paramOf(tr.device, tr.cc[i].num, tr.cc[i].ch).name);
     }
     else if (role === "ldep" || role === "lrate") { const d = lfoDefaults(); if (role === "ldep") tr.lfo.depth = d.depth; else { tr.lfo.srate = d.srate; tr.lfo.frate = d.frate; } sendLfo(sel); }
@@ -3395,7 +3535,7 @@ function resetKnob(i) {
     else if (role === "gshz") { gShiz = 0; macroDirty = true; markDirty(); }
     else if (role === "ghum") { gHum = 0; sendMacroHum(); markDirty(); }
     else if (role === "gstu" || role === "gsts") { if (role === "gstu") gStut = STUTTER_DEFAULT; else gStutDrums = 0; if (gStutOn) sendStutter(); markDirty(); }
-    else if (role === "trole") { tr.trole = createTrack().trole; sendHum(sel); }
+    else if (role === "trole") { tr.trole = createTrack().trole; sendHum(sel); if (tr.mode === MODE_DRUM) for (let k = 0; k < DRUM_LANES; k++) sendDrumLane(sel, k); }
     else if (role === "dhvel") { const h = eucHitInfo(); if (!h) return; drumLane().evel[h.j] = 0; sendDrumLane(sel, h.k); }
     else if (role === "mut") { tr.mutAmt = 0; applyMutation(sel); sendLive(sel); }
     else if (role === "spice") { tr.spice = 0; sendLive(sel); }
@@ -3589,7 +3729,7 @@ function shiftDrumHits(k, delta, label) {
     history.checkpoint(sel, gid, tr);
     const set = laneSet(tr, k);
     if (!nudgeLane(set, tr.start, tr.length, delta, l)) { showToast("DRUM " + (k + 1) + " EMPTY"); return false; }
-    for (let i = 0; i < STEPS; i++) dsp("dh", hitArgs(set, sel, k, i));
+    sendLaneHits(sel, k, set);
     if (l.acnt) dsp("dln", laneArgs(tr, sel, k));
     if (label) showToast(label);
     markDirty(); paintLeds(); needsDraw = true;
@@ -3693,14 +3833,14 @@ function toggleMetronome() {
     paintLeds();
 }
 
-/* ---- Step entry (Shift + Record; Notes / Chords) ----
+/* ---- Step entry (hold Record + Play; Notes / Chords) ----
  * Play a note or chord: when every pad is let go it goes on the cursor step
  * (replacing it) at the pads' velocity (the hardest) and the length (knob 2), and the
  * cursor moves on by the step size (knob 3), wrapping inside the loop.
  * Right = a rest; pads held + Right = tie (longer by a step size); Left =
  * back; Delete = back and clear. Step buttons work as in Notes (tap = on /
  * off, hold = edit); the cursor moves only with Left / Right.
- * One undo per entry. Back or Shift + Record ends it. */
+ * One undo per entry. Back or Record + Play ends it. */
 let entry = null;                 /* { t, cursor, ties, pending, vel } */
 let entryAdv = 0;                 /* step size: an ENTRY_ADVANCES index */
 function entryAllowed() { return !performanceOn && tracks[sel].mode <= MODE_CHORDS; }
@@ -3797,6 +3937,135 @@ function setRec(state) {
     needsDraw = true;
 }
 
+/* ---- CC knob lanes (motion.mjs): a touched CC knob plays over its lane ---- */
+const motHeld = new Array(TRACKS).fill(0);   /* the DSP lanes held, per track */
+function motionTick() {
+    for (let t = 0; t < TRACKS; t++) {
+        let mask = 0;
+        if (t === sel && touched >= 0 && hold.held < 0) { const k = roleKey(roleOf(touched), touched); if (k) mask = 1 << motLane(k); }
+        if (mask !== motHeld[t]) { dsp("mhold", [t, mask]); motHeld[t] = mask; }
+    }
+}
+
+/* ---- Pass capture (Shift + Record, user 2026-12-05) ----
+ * The selected track's last whole loop pass, as it was heard (the engine
+ * logged what it sent: every transpose, FOLLOW / HARM, HUM, EVOL / SHIZ, the
+ * LFO, the probability / condition rolls), becomes plain Notes steps, and its
+ * CC knob moves the knobs' lanes. Nothing live is left on it: transpose and
+ * the keyboard lock 0, EVOL / SHIZ / HUM 0, FOLLOW and the LFO off (the
+ * song's keyboard / EVOL+ / SHIZ+ / HUM+ on: NoPerf, so they don't come in
+ * twice). Swing / GROOVE stay (they're the song's, left out of the timing).
+ * No whole pass yet: the next one, when it ends. One undo. */
+let passWait = null;              /* { t, id }: waiting for the DSP's snapshot */
+function onPassCapture() {
+    const tr = tracks[sel];
+    if (view !== "note" && view !== "session") return;
+    if (tr.mode === MODE_DRUM) { showToast("PASS CAPTURE: NOT ON DRUM TRACKS"); return; }
+    passWait = { t: sel, id: (status && status.psn) | 0, at: Date.now() };
+    dsp("psnap", [sel]);
+    showToast("CAPTURING PASS");
+}
+/* The status: the snapshot is ready (or still waiting for the pass to end). */
+function passTick(s) {
+    if (!passWait) return;
+    if ((s.psn | 0) === passWait.id) {
+        if (!s.play && Date.now() - passWait.at > 1000) { passWait = null; showToast("PLAY A WHOLE PASS FIRST"); }   /* (stopped: the DSP had time to answer) */
+        return;
+    }
+    const want = passWait.t;
+    passWait = null;
+    const snap = readPass();
+    if (!snap || snap.t !== want) return;
+    if (!snap.ok) { showToast("PLAY A WHOLE PASS FIRST"); return; }
+    applyPass(want, snap);
+}
+/* The snapshot, read in pieces (get_param "pass:<from>"). */
+function readPass() {
+    if (typeof host_module_get_param !== "function") return null;
+    const notes = [], ccs = [];
+    let head = null, from = 0;
+    for (let guard = 0; guard < 64; guard++) {
+        const r = parseStatus(host_module_get_param("pass:" + from));
+        if (!r) return null;
+        if (!head) head = r;
+        else if (r.id !== head.id) return null;                 /* a new snapshot meanwhile */
+        const items = String(r.d === undefined ? "" : r.d).split(".").filter(Boolean);
+        items.forEach((it, j) => {
+            const [a, b, c, d] = it.split("_").map(Number);
+            if (from + j < r.n) notes.push({ u: a, len: b, note: c, vel: d });
+            else ccs.push({ u: a, num: b, ch: c, val: d });
+        });
+        const k = r.k === undefined ? from + items.length : r.k;
+        if (k >= r.n + r.c || k <= from) break;
+        from = k;
+    }
+    return { t: head.t, ok: !!head.ok, pps: head.pps, notes, ccs };
+}
+function applyPass(t, snap) {
+    const tr = tracks[t];
+    const pps = snap.pps || SPEEDS[tr.speed].pps;
+    const steps = passToSteps(snap.notes, pps, Math.min(tr.length, STEPS - tr.start));
+    const lanes = passToCcLanes(snap.ccs, tr.cc, pps, Math.min(tr.length, STEPS - tr.start));
+    if (!steps.size && !Object.keys(lanes).length) { showToast("NOTHING PLAYED IN THE PASS"); return; }
+    gid++;
+    const before = clonePattern(tr), keepBefore = { lfo: clonePattern(tr.lfo), noPerf: tr.noPerf, kb: kbLock[t] };
+    const was = sel;
+    sel = t;
+    const m = tr.mode;
+    if (m !== MODE_NOTES) setMode(MODE_NOTES);
+    for (let i = 0; i < STEPS; i++) { tr.steps[i] = []; resetStepValues(tr, i); }   /* probability, conditions: as they fell */
+    for (const [k, st] of steps) {
+        const i = tr.start + k;
+        tr.steps[i] = st.notes; tr.vel[i] = st.vel; tr.len[i] = st.len; tr.nud[i] = st.nud;
+        if (st.rat > 1) tr.rat[i] = st.rat;
+    }
+    /* the mode it came from: emptied, its settings the defaults (as Capture) */
+    const d = createTrack();
+    if (m !== MODE_NOTES) tr.sets[groupOf(m)] = emptySet();
+    if (m === MODE_ARP) { tr.arp = d.arp; if (tr.latch) { tr.latch = 0; dsp("latch", [t, 0]); } arpLive[t] = []; dsp("aclr", [t]); if (arpShift[t]) { arpShift[t] = 0; dsp("ash", [t, 0]); } }
+    if (m === MODE_EUCLID) { tr.euc = d.euc; tr.eucNotes = d.eucNotes; }
+    if (m === MODE_GEN) { tr.gen = d.gen; tr.genBase = d.genBase; }
+    if (m === MODE_POLY) tr.poly = polyCleared();
+    /* nothing live left on it */
+    tr.trans = 0; tr.mutAmt = 0; tr.spice = 0; tr.hum = 0;
+    if (tr.dir) { tr.dir = 0; dsp("dir", [t, 0]); }
+    if (tr.follow) { tr.follow = 0; sendFollow(t); }
+    if (tr.lfo.on) { tr.lfo.on = 0; sendLfo(t); }
+    if (kbLock[t]) { kbLock[t] = 0; if (kbTrack !== t) dsp("ktr", [t, 0]); }
+    if (!tr.noPerf && (gTrans || gEvol || gShiz || gHum)) { tr.noPerf = 1; dsp("nopf", [t, 1]); }
+    dsp("hum", [t, humAmt(tr)]);
+    tr.motion = lanes;
+    sendMotionCc(t); sendMotion(t);
+    applyMutation(t);
+    usedChannels.add(t);
+    resendAll(t);
+    sel = was;
+    markDirty();
+    const after = clonePattern(tr), keepAfter = { lfo: clonePattern(tr.lfo), noPerf: tr.noPerf, kb: 0 };
+    const back = (snapTr, k) => {
+        restoreWhole(t, snapTr);
+        const x = tracks[t];
+        x.lfo = clonePattern(k.lfo); x.noPerf = k.noPerf; kbLock[t] = k.kb;
+        sendLfo(t); dsp("nopf", [t, x.noPerf ? 1 : 0]); if (kbTrack !== t) dsp("ktr", [t, k.kb]);
+        dsp("dir", [t, x.dir | 0]); sendFollow(t); dsp("hum", [t, humAmt(x)]); sendMotionCc(t);
+    };
+    history.custom(() => back(before, keepBefore), () => back(after, keepAfter));
+    paintLeds(); needsDraw = true;
+    showToast("PASS CAPTURED" + (keepBefore.noPerf !== tr.noPerf ? ", NOPERF ON" : ""));
+}
+
+/* Hold Record + Play: step entry (what Record's press started is undone). */
+let recDown = false, recBefore = null, playSwallow = false;
+function stopTransport() { if (src === SRC_INTERNAL) dsp("play", [0]); else { injectPlay(127); injectPlay(0); } }
+function recPlayEntry() {
+    if (recBefore && recState !== recBefore.state) {
+        if (recState === "counting") onRecordButton();   /* cancels the count-in (following Move: Move stops too) */
+        else { setRec(recBefore.state); if (!recBefore.playing) stopTransport(); }
+    }
+    recBefore = null;
+    if (entry) stopEntry(); else startEntry();
+}
+
 function startTake() {
     take = { gid: ++gid };
     stepChord.clear(); drumHitGroup.clear();
@@ -3852,8 +4121,9 @@ function bakeLive(t) {
     const key = t === kbTrack ? 0 : kbLock[t];           /* a key being held is only a moment: not written */
     if (!tr.trans && !tr.mutAmt && !tr.spice && !key) { showToast("NOTHING LIVE TO CAPTURE"); return; }
     const played = [];
+    const h = heard(tr);
     for (let i = 0; i < STEPS; i++) {
-        const p = playedStep(tr, i, root, scale);
+        const p = playedStep(h, i, root, scale, tr.mut);
         const tn = transposed(tr, p.notes);
         played.push({ ...p, notes: key && tn.length ? transposeInScale(tn, root, scale, key) || tn : tn });   /* the key: scale steps, as the DSP */
     }
@@ -3890,10 +4160,18 @@ function captureToNotes() {
     const maxPulses = (STEPS - base) * pps;
     const pulses = Math.min(maxPulses, cycle);           /* the cycle, or all 4 pages */
     /* what you hear: EVOL / SPICE baked in (Gen's and GEARS' notes carry EVOL already) */
+    const latched = m === MODE_ARP && tr.latch && arpLive[sel].length;   /* a latched arp: its notes over the loop too */
     const ev = m === MODE_ARP ? arpEvents(tr, root, scale, (s) => { const p = playedStep(tr, s, root, scale, null); return { notes: inKey(tr, p.notes), vel: p.vel }; }, tr.mutAmt ? { amount: tr.mutAmt, seed: arpEvolSeed(tr), drift: tr.evolDrift | 0 } : null, tr.spice ? { amount: tr.spice, seed: (tr.spiceSeed | 0) & 0x7fffffff } : null)
         : m === MODE_EUCLID ? euclidEvents(tr.euc, (v) => voiceNotes(v, tr), pulses, tr.accent, tr.spice ? { amount: tr.spice, seed: tr.spiceSeed | 0, focus: tr.spiceEnd || 0, t: sel } : null)
         : m === MODE_POLY ? polyEvents(tr.poly, (s, k) => [polyNote(tr, s, k)], pulses)
         : genEvents(tr.gen, genLine(tr), pulses);
+    if (latched) {
+        const lv = arpLatchEvents(tr, arpLive[sel], arpLiveVel[sel], arpShift[sel], root, scale, tr.length * pps,
+            tr.mutAmt ? { amount: tr.mutAmt, seed: arpEvolSeed(tr), drift: tr.evolDrift | 0 } : null, tr.spice ? { amount: tr.spice, seed: (tr.spiceSeed | 0) & 0x7fffffff } : null);
+        if (tr.trans) for (const e of lv.events) e.notes = e.notes.map((n) => storedNote(tr, n, root, scale));   /* played as heard: Notes adds the transpose back */
+        ev.events.push(...lv.events);
+        ev.events.sort((x, y) => x.p - y.p);
+    }
     /* the events' notes are as heard (keyed, EVOL / SPICE in); Notes plays them through the track's transpose, so take it back off */
     if (m !== MODE_ARP && tr.trans) for (const e of ev.events) e.notes = e.notes.map((n) => storedNote(tr, n, root, scale));
     const { steps, length } = eventsToSteps(ev, pps, STEPS - base);
@@ -3938,7 +4216,7 @@ function restoreWhole(t, snap) {
     dsp("latch", [t, tr.latch ? 1 : 0]);
     applyMutation(t);
     resendAll(t);
-    sendArp(t); sendEuc(t); sendGen(t); sendPoly(t); sendDrum(t); sendLfo(t);
+    sendArp(t); sendEuc(t); sendGen(t); sendPoly(t); sendDrum(t); sendLfo(t); sendMotion(t);
     if (t === was) { updatePads(); page = Math.min(page, maxPage(tr)); }
     sel = was;
     markDirty(); paintLeds(); needsDraw = true;
@@ -4007,7 +4285,7 @@ function writeRecorded(t, s, nudge, len32, note, vel, grow = false, group = -1) 
     if (!tr || s < 0 || s >= STEPS) return;
     if (tr.mode === MODE_EUCLID || tr.mode === MODE_GEN || tr.mode === MODE_POLY) return;   /* generators: no steps to record into */
     if (tr.mode === MODE_DRUM) {                         /* Drum: each pad's hits go to its own lane */
-        const k = note - laneNote(0), l = tr.drum.lanes[k];
+        const k = laneOfNote(tr, note), l = tr.drum.lanes[k];
         if (!l || l.hits > 0) return;                    /* not a drum; a Euclidean lane plays its pattern */
         history.checkpoint(t, take ? take.gid : Date.now() < capUntil ? capGid : ++gid, tr);
         if (grow && s >= tr.start + tr.length && t === sel) setLoop(tr.start, Math.min(STEPS - tr.start, (pageOf(s) + 1) * PAGE - tr.start));
@@ -4184,8 +4462,10 @@ function onStep(i, on) {
     /* Hold a step, press a later empty step: the held step's length reaches
      * it (Move). The second press is only that: its release does nothing. */
     if (on && hold.held >= 0 && hold.held !== i) {
-        const tr = tracks[sel], h = hold.held;
-        if (tr.steps[h].length && i > h && !tr.steps[i].length) {
+        const tr = tracks[sel], h = hold.held, now = Date.now();
+        /* pressed together with it (or with an empty step held): a tap of its own, toggled when let go (user 2026-12-05) */
+        if (now - hold.pressAt < STEP_TOGETHER_MS || !tr.steps[h].length) { stepTaps.set(i, now); heldMore.add(i); }   /* (and held with it: pads / knobs set them all) */
+        if (now - hold.pressAt >= STEP_TOGETHER_MS && tr.steps[h].length && i > h && !tr.steps[i].length) {
             history.checkpoint(sel, gid, tr);
             tr.len[h] = nearestLength(Math.min(128, (i - h + 1) * SPEEDS[tr.speed].pps / 3));
             sendStep(sel, h);
@@ -4195,6 +4475,18 @@ function onStep(i, on) {
         }
         else if (tr.steps[i].length) heldMore.add(i);    /* another filled step: edited with it */
         extendTarget = i;
+        paintLeds(); needsDraw = true;
+        return;
+    }
+    if (!on && stepTaps.has(i)) {                    /* a step pressed with another: toggled, unless the hold edited them */
+        const at = stepTaps.get(i);
+        stepTaps.delete(i); heldMore.delete(i);
+        if (i === extendTarget) extendTarget = -1;
+        if (!hold.used && Date.now() - at < LONG_HOLD_MS) {
+            const tr = tracks[sel];
+            const next = tr.steps[i].length ? [] : (drumOn() ? [laneNote(tr.drum.sel)] : chord.chord).slice(0, 8);
+            if (next.length || tr.steps[i].length) { setStep(sel, i, next); if (next.length) growLoopFor(i); }
+        }
         paintLeds(); needsDraw = true;
         return;
     }
@@ -4238,7 +4530,7 @@ function onPad(i, on, vel) {
         const t = sessionPadTrack(i);
         if (t < 0) return;
         if (!deleteHeld && !copyHeld && !muteHeld && !(status && status.play)) {   /* stopped: hear its sound (C3; a kit its first drum) while held */
-            const tr = tracks[t], note = drumOn(tr) ? laneNote(0) : 60;   /* a kit: its first drum */
+            const tr = tracks[t], note = drumOn(tr) ? laneOut(tr, 0) : 60;   /* a kit: its first drum */
             sessionAud[i] = { t, note };
             dsp("aud", [t, note, fullVel ? 127 : clamp(vel | 0, 1, 127), 1]);
         }
@@ -4291,6 +4583,7 @@ function onPad(i, on, vel) {
                 }
                 if (!padsHeld.some((v, k) => v && k !== i)) arpLive[sel] = [];   /* a new chord replaces the arp's notes */
                 if (!arpLive[sel].includes(notes)) arpLive[sel].push(notes);
+                arpLiveVel[sel] = fullVel ? 127 : clamp(vel | 0, 1, 127);
             }
             if (!padsHeld.some((v, k) => v && k !== i)) gid++;   /* a new chord: its own undo */
             chord.press(notes, i);
@@ -4451,6 +4744,7 @@ function duplicateProject() {
  * blanked in the waiting bank): what isn't the default, then its steps. */
 function sendTrackState(t) {
     const tr = tracks[t];
+    if (anyMotion(tr)) { sendMotionCc(t); sendMotion(t); }   /* recorded motion (a bank starts without) */
     if (kbLock[t]) dsp("ktr", [t, kbLock[t]]);           /* a saved keyboard lock */
     if (drumType(tr)) sendHum(t);                        /* a DRUM-type track: its ROLE and HUM */
     if (tr.noPerf) dsp("nopf", [t, 1]);                   /* NoPerf: the Session leaves it alone */
@@ -4686,8 +4980,11 @@ globalThis.tick = function () {
         sessionClear = null;
         clearWholeTrack(t);
     }
+    motionTick();
+    speechTick();
     if (tickCount % STATUS_EVERY === 0) {
         readStatus();
+        if (status) passTick(status);
         evoDriftTick(); macroTick();
         for (const t of shapeDirty) sendFollowShape(t);
         shapeDirty.clear();
@@ -4696,6 +4993,10 @@ globalThis.tick = function () {
     }
     /* Mode buttons: re-sent twice a second, in case Move painted over them. */
     if (Date.now() - modeRefreshAt >= 500) { modeRefreshAt = Date.now(); leds.refreshButtons(MODE_BUTTON_CCS); }
+    if (tracks[sel].muted) {                             /* its blink */
+        const b = muteBlinkOn() ? 1 : 0;
+        if (b !== muteBlinkWas) { muteBlinkWas = b; paintLeds(); }
+    } else muteBlinkWas = -1;
     if (repaintAt.length && Date.now() >= repaintAt[0]) {
         repaintAt.shift();
         leds.invalidate();
@@ -4978,7 +5279,8 @@ globalThis.onMidiMessageInternal = function (data) {
             sessionHeld = false;
             return;
         }
-        if (d1 === CC_PLAY && d2 === 0) { onPlayButton(false); return; }
+        if (d1 === CC_PLAY && d2 === 0) { if (playSwallow) { playSwallow = false; return; } onPlayButton(false); return; }
+        if (d1 === CC_REC && d2 === 0) { recDown = false; return; }
         if ((d1 === CC_UP || d1 === CC_DOWN || d1 === CC_LEFT || d1 === CC_RIGHT) && d2 === 0) {
             if (arrowHeld === d1) arrowHeld = -1;
             return;
@@ -5023,10 +5325,15 @@ globalThis.onMidiMessageInternal = function (data) {
             return;
         }
         if (d1 === CC_UNDO) { undoRedo(shift); return; }
-        if (d1 === CC_PLAY) { onPlayButton(true); return; }
+        if (d1 === CC_PLAY) {
+            if (recDown && !shift) { playSwallow = true; recPlayEntry(); return; }   /* hold Record + Play: step entry */
+            onPlayButton(true); return;
+        }
         if (d1 === CC_REC) {
-            if (shift) { if (entry) stopEntry(); else startEntry(); return; }   /* Shift + Record: step entry */
+            recDown = true; recBefore = null;
+            if (shift) { onPassCapture(); return; }      /* Shift + Record: capture the last pass heard */
             if (entry) { stopEntry(); return; }          /* Record in step entry: just leaves it */
+            recBefore = { state: recState, playing: !!(status && status.play) };
             onRecordButton();
             return;
         }

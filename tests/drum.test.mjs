@@ -236,3 +236,125 @@ test("SPICE on a kit: snare / hat lanes get ghosts, flams, fills; KICK accents o
     tr.drum.lanes[3].role = 6; const ti = lane(3, [2]); assert.equal(spicedLane2(tr, 3, ti), ti, "TIGHT");
     tr.drum.lanes[4].hits = 5; const eu = lane(4, [1]); assert.equal(spicedLane2(tr, 4, eu), eu, "Euclidean lane");
 });
+
+/* USB drum tracks (user 2026-12-05): Type DRUM on a USB track = the 16-pad
+ * drum layout, each pad a note of its own; Move kits keep pads 36 up. */
+import { laneOut, laneOfNote, notesToKit, toDrumTrack, applyDrumMap } from "../src/lib/drum.mjs";
+import { setDevices, deviceList } from "../src/lib/devices.mjs";
+
+test("USB drums: each lane plays its own note (a Move kit: 36 up, fixed); a played note finds its lane, the selected one first", () => {
+    const tr = createTrack();
+    tr.drum.lanes[0].note = 64; tr.drum.lanes[3].note = 64;
+    assert.equal(laneOut(tr, 0), 64);
+    assert.equal(laneOut(tr, 1), 37, "untouched: 36 up");
+    assert.equal(laneArgs(tr, 9, 0)[2], 64, "the DSP gets the lane's note");
+    assert.equal(laneOfNote(tr, 64), 0);
+    tr.drum.sel = 3;
+    assert.equal(laneOfNote(tr, 64), 3, "the selected drum first (the right 4x4 plays it)");
+    assert.equal(laneOfNote(tr, 100), -1);
+    tr.output = 1;
+    assert.equal(laneOut(tr, 0), 36, "a Move kit: its pads");
+    assert.equal(laneOfNote(tr, 39), 3);
+});
+
+test("USB drums: a Notes track's notes become the kit, each pitch a lane (lowest first) on that note, hits keeping their values; not into a kit with hits", () => {
+    const tr = createTrack();
+    tr.steps[0] = [36]; tr.steps[4] = [38, 42]; tr.steps[8] = [36];
+    tr.vel[4] = 77; tr.nud[8] = -5; tr.cond[0] = 2;
+    assert.equal(notesToKit(tr, tr, 1), 3);
+    assert.deepEqual([0, 1, 2].map((k) => tr.drum.lanes[k].note), [36, 38, 42]);
+    assert.equal(tr.drum.lanes[0].role, 1, "the old track's role on each");
+    const kick = laneSet(tr, 0, false), sn = laneSet(tr, 1, false), hat = laneSet(tr, 2, false);
+    assert.ok(kick.steps[0].length && kick.steps[8].length && !kick.steps[4].length);
+    assert.equal(kick.cond[0], 2); assert.equal(kick.nud[8], -5);
+    assert.ok(sn.steps[4].length && hat.steps[4].length, "a chord: a hit on each of its drums");
+    assert.equal(sn.vel[4], 77);
+    assert.deepEqual(tr.steps[0], [36], "the notes themselves are kept");
+    assert.equal(notesToKit(tr, tr), 0, "the kit has hits: left alone");
+    const many = createTrack();
+    for (let i = 0; i < 20; i++) many.steps[i] = [40 + i];
+    assert.equal(notesToKit(many, many), 16, "16 drums at most");
+});
+
+test("USB drums: an older save's DRUM-type track becomes a drum track (Drum mode, its notes the kit); a device's drum map lays out an empty one", () => {
+    const tr = createTrack();
+    tr.dtype = 1; tr.steps[2] = [64]; tr.steps[6] = [64];
+    assert.equal(toDrumTrack(tr, []), true);
+    assert.equal(tr.mode, MODE_DRUM);
+    assert.equal(laneOut(tr, 0), 64);
+    assert.ok(tr.steps[2].length && tr.steps[6].length, "drum 1's hits live");
+    assert.deepEqual(tr.sets.notes.steps[2], [64], "the notes wait (Type MEL brings them back)");
+    assert.equal(toDrumTrack(tr, []), false, "already one");
+    const empty = createTrack();
+    toDrumTrack(empty, [{ note: 35 }, { note: 40 }]);
+    assert.deepEqual([laneOut(empty, 0), laneOut(empty, 1), laneOut(empty, 2)], [35, 40, 38], "the map, then the lanes' own");
+    applyDrumMap(empty, null);
+    assert.equal(laneOut(empty, 0), 35);
+});
+
+test("USB drums: lane notes are saved; loading converts USB DRUM-type tracks (every pattern slot), never Move ones", () => {
+    const tracks = createTracks();
+    tracks[2].dtype = 1; tracks[2].steps[0] = [50];
+    tracks[3].dtype = 1; tracks[3].output = 1; tracks[3].steps[0] = [60];
+    const slot = createTrack(); slot.dtype = 1; slot.steps[1] = [51];
+    const pats = tracks.map((_, t) => (t === 2 ? { cur: 0, slots: [null, slot, null, null, null, null, null, null] } : null));
+    const back = restore(JSON.parse(JSON.stringify(snapshot(DEF, tracks, pats))), DEF);
+    const t2 = back.tracks[2];
+    assert.equal(t2.mode, MODE_DRUM);
+    assert.equal(laneOut(t2, 0), 50);
+    assert.equal(back.pats[2].slots[1].mode, MODE_DRUM, "its pattern slot too");
+    assert.equal(laneOut(back.pats[2].slots[1], 0), 51);
+    assert.equal(back.tracks[3].mode, MODE_NOTES, "a Move track's Type DRUM: as it was");
+    t2.drum.lanes[5].note = 99;
+    const again = restore(JSON.parse(JSON.stringify(snapshot(DEF, back.tracks, null))), DEF).tracks[2];
+    assert.equal(again.drum.lanes[5].note, 99, "a lane's note kept");
+    assert.equal(laneOut(again, 0), 50);
+});
+
+test("USB drums: a devices.json drum map (16 at most, each note once) on device load", () => {
+    const [d] = deviceList(JSON.stringify({ devices: [{ name: "BEATBOX", drums: [["BD", "KICK", 36], ["SD", "SNARE", 38], ["X", "DUP", 36], ["BAD", "BAD", 200]] }] }));
+    assert.ok(d, "drums alone are enough (the CC knobs: GENERIC's)");
+    assert.deepEqual(d.drums.map((x) => [x.short, x.name, x.note]), [["BD", "KICK", 36], ["SD", "SNARE", 38]]);
+    assert.equal(d.params.length, 128);
+    setDevices([d]);
+    setDevices([]);
+});
+
+import { oneSound, layoutEmpty, TYPE_DRUM, TYPE_KIT } from "../src/lib/drum.mjs";
+
+test("DRUM (one sound) vs KIT: a one-sound track's notes land on their own pitch's pad (chromatic from the lowest), unused pads carry on chromatically; a kit's go in order, unused pads 36 up or the map", () => {
+    const one = createTrack(); one.dtype = TYPE_DRUM;
+    one.steps[0] = [64]; one.steps[4] = [67]; one.steps[8] = [64];
+    assert.equal(oneSound(one), true);
+    notesToKit(one, one, -1, true); layoutEmpty(one, []);
+    assert.deepEqual([0, 1, 2, 3, 15].map((k) => laneOut(one, k)), [64, 65, 66, 67, 79], "64 on pad 1, 67 on pad 4, the rest chromatic");
+    assert.ok(laneSet(one, 3, false).steps[4].length, "67's hit on pad 4");
+    const wide = createTrack(); wide.dtype = TYPE_DRUM;
+    wide.steps[0] = [40]; wide.steps[1] = [70];
+    notesToKit(wide, wide, -1, true);
+    assert.deepEqual([laneOut(wide, 0), laneOut(wide, 1)], [40, 70], "wider than 16: in order");
+    const fresh = createTrack(); fresh.dtype = TYPE_DRUM; layoutEmpty(fresh, [{ note: 35 }]);
+    assert.deepEqual([laneOut(fresh, 0), laneOut(fresh, 15)], [60, 75], "empty: from C3 (60); a drum map is a kit's");
+    const kit = createTrack(); kit.dtype = TYPE_KIT;
+    assert.equal(oneSound(kit), false);
+    kit.steps[0] = [64]; kit.steps[4] = [67];
+    notesToKit(kit, kit, -1, false); layoutEmpty(kit, []);
+    assert.deepEqual([0, 1, 2, 3].map((k) => laneOut(kit, k)), [64, 67, 38, 39], "a kit: each pitch a drum, then 36 up");
+    kit.output = 1;
+    assert.equal(oneSound(kit), false, "a Move kit is a kit");
+    one.drum.lanes[0].role = 0; one.trole = 4;
+    assert.equal(laneArgs(one, 1, 0).at(-1), 4, "one sound: every drum the track's ROLE");
+});
+
+test("loading: a USB drum track converted before DRUM / KIT (unused pads still 36 up) gets its unused pads laid out chromatically; one laid out since is left alone", () => {
+    const tracks = createTracks();
+    const t = tracks[4]; t.dtype = TYPE_DRUM;
+    t.drum.lanes[0].note = 64;
+    switchGroup(t, "notes", "drum"); t.mode = MODE_DRUM;
+    t.steps[3] = [36];                                    /* drum 1 (live): a hit */
+    const back = restore(JSON.parse(JSON.stringify(snapshot(DEF, tracks, null))), DEF).tracks[4];
+    assert.deepEqual([0, 1, 15].map((k) => laneOut(back, k)), [64, 65, 79]);
+    back.drum.lanes[1].note = 90;                          /* changed by hand since */
+    const again = restore(JSON.parse(JSON.stringify(snapshot(DEF, [back, ...tracks.slice(1)], null))), DEF).tracks[0];
+    assert.equal(laneOut(again, 1), 90);
+});

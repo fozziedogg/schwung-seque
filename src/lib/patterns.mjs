@@ -6,6 +6,7 @@
  */
 
 import { createTrack, TRACK_KEEP } from "./model.mjs";
+import { anyMotion } from "./motion.mjs";
 import { MODE_EUCLID, MODE_GEN, MODE_POLY, MODE_DRUM } from "./knobview.mjs";
 import { kitHasContent } from "./drum.mjs";
 import { SLOTS } from "./store.mjs";
@@ -23,6 +24,7 @@ export function isEmptyPattern(tr) {
     if (!tr) return true;
     if (tr.mode === MODE_EUCLID || tr.mode === MODE_GEN || tr.mode === MODE_POLY) return false;
     if (tr.drum && kitHasContent(tr)) return false;
+    if (anyMotion(tr)) return false;                     /* recorded motion is content too */
     return !hasNotes(tr) && !Object.values(tr.sets || {}).some(hasNotes);
 }
 

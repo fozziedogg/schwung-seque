@@ -16,7 +16,10 @@ import { GROUPS, groupOf, emptySet } from "./seqsets.mjs";
 import { BOOLS, PLAY_MODES, EUC_MAX_STEPS, eucDefaults } from "./euclid.mjs";
 import { REPEAT_RATES, REPEAT_DEFAULTS, REPEAT_OLD_DEFAULTS, STUTTER_RATES, STUTTER_DEFAULT } from "./perform.mjs";
 import { restoreLfo, LFO_FREE_RATES } from "./lfo.mjs";
-import { DRUM_LANES, drumDefaults, laneSet, saveLane, loadLane, ACCENT_MAX, ACCENT_DEFAULT, kitLive, ROLES, HUM_MAX } from "./drum.mjs";
+import { DRUM_LANES, drumDefaults, laneSet, saveLane, loadLane, ACCENT_MAX, ACCENT_DEFAULT, kitLive, ROLES, HUM_MAX, toDrumTrack, layoutEmpty, laneNote, laneHasHits } from "./drum.mjs";
+import { deviceOf } from "./devices.mjs";
+import { MODE_DRUM } from "./knobview.mjs";
+import { saveMotion, restoreMotion } from "./motion.mjs";
 
 export const FORMAT = 1;
 export const SLOTS = 8;                /* pattern slots per track (Performance) */
@@ -50,7 +53,7 @@ function restoreDrum(tr, src) {
             vel: int(x.vel, 1, 127, l.vel), len: LENGTHS.includes(x.len) ? x.len : l.len, prob: int(x.prob, 1, 100, l.prob), mute: int(x.mute, 0, 1, 0),
             hits: int(x.hits, 0, steps, 0), steps, rot: int(x.rot, 0, steps - 1, 0), acnt: int(x.acnt, 0, EUC_MAX_STEPS, 0), arot: int(x.arot, 0, EUC_MAX_STEPS - 1, 0),
             shift: int(x.shift, -NUDGE_MAX, NUDGE_MAX, 0), role: int(x.role, 0, ROLES.length - 1, l.role),
-            choke: int(x.choke, 0, 2, 0),
+            choke: int(x.choke, 0, 2, 0), note: int(x.note, 0, 127, l.note),
             evel: Array.isArray(x.evel) ? x.evel.slice(0, EUC_MAX_STEPS).map((v) => int(v, 0, 127, 0)) : [],
         };
     });
@@ -75,7 +78,7 @@ export function trackToPlain(t) {
             cond: t.cond.slice(), prob: t.prob.slice(), rat: t.rat.slice(), rvel: t.rvel.slice(), lock: t.lock.slice(),
             b1: t.b1, b3: t.b3, euc: { op: t.euc.op, v: t.euc.v.map((v) => ({ ...v, notes: v.notes.slice(), mute: v.mute.slice() })) },
             sets: Object.fromEntries(Object.entries(t.sets || {}).filter(([g]) => g !== "drum").map(([g, st]) => [g, saveSet(st)])),
-            drum: saveDrum(t), accent: t.accent, hum: t.hum, dtype: t.dtype, trole: t.trole, roleOn: t.roleOn, noPerf: t.noPerf, eucNotes: t.eucNotes.slice(), gen: { ...t.gen, pool: t.gen.pool.slice(), mute: t.gen.mute.slice() }, genBase: t.genBase, poly: { ...t.poly, div: t.poly.div.slice(), route: t.poly.route.slice(), notes: t.poly.notes.map((n) => n.slice()), mute: t.poly.mute.map((x) => x.slice()), svel: (t.poly.svel || [[0, 0, 0, 0], [0, 0, 0, 0]]).map((x) => x.slice()) },
+            drum: saveDrum(t), motion: saveMotion(t), accent: t.accent, hum: t.hum, dtype: t.dtype, trole: t.trole, roleOn: t.roleOn, noPerf: t.noPerf, eucNotes: t.eucNotes.slice(), gen: { ...t.gen, pool: t.gen.pool.slice(), mute: t.gen.mute.slice() }, genBase: t.genBase, poly: { ...t.poly, div: t.poly.div.slice(), route: t.poly.route.slice(), notes: t.poly.notes.map((n) => n.slice()), mute: t.poly.mute.map((x) => x.slice()), svel: (t.poly.svel || [[0, 0, 0, 0], [0, 0, 0, 0]]).map((x) => x.slice()) },
             spice: t.spice, spiceSeed: t.spiceSeed, spiceEnd: t.spiceEnd, evoSeed: t.evoSeed, mutAmt: t.mutAmt, evolv: 1, evolDrift: t.evolDrift, follow: t.follow, harm: t.harm, fmode: t.fmode, frange: t.frange, frangev: 2, fphrase: t.fphrase, driftv: 1, mutSeed: t.mutSeed, modWheel: t.modWheel, arp: { ...t.arp }, latch: t.latch,
             aptn: t.aptn.slice(), arng: t.arng.slice(), strm: t.strm.slice(),
             condv: 3,                         /* condition list 3: probability separate, FILL / !FILL back */
@@ -248,6 +251,18 @@ export function restore(obj, defaults) {
             restoreTrackInto(pt, x, t);
             p.slots[k] = pt;
         });
+        /* Track Type DRUM on USB was a Notes track that ignored the key; now
+         * it's a drum track (user 2026-12-05): its notes become the kit, in
+         * every pattern slot (Type is the track's, not a pattern's). */
+        const tr = tracks[t];
+        if (tr.output !== 1 && tr.dtype === 1) {
+            const drums = deviceOf(tr.device).drums;
+            /* (converted on 2026-12-05 before DRUM / KIT: its unused pads still 36 up: chromatic now) */
+            const stale = (x) => x.mode === MODE_DRUM && x.drum.lanes.every((l, k) => l.hits > 0 || laneHasHits(x, k) || l.note === laneNote(k));
+            const fix = (x) => { if (!toDrumTrack(x, drums) && stale(x)) layoutEmpty(x, drums); };
+            fix(tr);
+            p.slots.forEach((pt) => { if (pt) { pt.output = tr.output; pt.dtype = 1; fix(pt); } });
+        }
     });
     return { settings, tracks, pats };
 }
@@ -288,9 +303,10 @@ export function restoreTrackInto(tr, src, t) {
             tr.sets[g] = set;
         }
         restoreDrum(tr, src.drum);                        /* after the mode: the selected lane may be the live steps */
+        tr.motion = restoreMotion(src.motion);
         tr.accent = src.accent === 20 ? ACCENT_DEFAULT : int(src.accent, 0, ACCENT_MAX, ACCENT_DEFAULT);   /* 20: the old default, untouched: the new one */
         tr.hum = int(src.hum, 0, HUM_MAX, 0);
-        tr.dtype = int(src.dtype, 0, 1, 0);
+        tr.dtype = int(src.dtype, 0, 2, 0);              /* MEL / DRUM (one sound) / KIT (USB) */
         tr.trole = int(src.trole, 0, ROLES.length - 1, createTrack().trole);
         tr.roleOn = int(src.roleOn, 0, 1, 1);
         tr.noPerf = int(src.noPerf, 0, 1, 0);

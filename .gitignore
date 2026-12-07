@@ -9,3 +9,6 @@ grooves/
 
 # your own devices (devices.json): stays local, see scripts/devices.mjs
 devices/
+
+# local copies of the Move's projects (before risky changes)
+backups/

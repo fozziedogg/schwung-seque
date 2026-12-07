@@ -50,6 +50,7 @@ static void track_defaults(eng_track_t *tr, int t) {
         eng_lane_t *l = &tr->drum.lane[k];
         l->note = (int8_t)(36 + k); l->vel = 100; l->len32 = 2; l->prob = 100; l->role = roles[k];
     }
+    for (int m = 0; m < ENG_MOT_LANES; m++) for (int i = 0; i < ENG_MAX_STEPS; i++) tr->mot[m][i] = ENG_MOT_NONE;
 }
 
 static void do_switch(engine_t *e, int32_t at);
@@ -75,6 +76,9 @@ void eng_init(engine_t *e, midi_out_t *out, int sample_rate) {
     e->sweep_in[0] = e->sweep_in[1] = -1;
     e->scale_mask = 0xAB5;                /* C major */
     for (int t = 0; t < ENG_TRACKS; t++) { lfo_init(&e->lfo[t], (uint32_t)t + 1u); e->last_tp[t] = -100; e->cur_tp[t] = -1; }
+    for (int t = 0; t < ENG_TRACKS; t++) { e->pass_done[t] = -1; e->pass_from[t] = 0x7fffffff; e->pass_key[t] = -1; for (int b = 0; b < 3; b++) e->pass[t][b].pass = -1; }
+    e->pass_arm = -1; e->snap.track = -1;
+    for (int t = 0; t < ENG_TRACKS; t++) for (int k = 0; k < 8; k++) { e->mcc[t][k].num = (int8_t)(74 + k); e->mcc[t][k].ch = -1; e->mcc[t][k].base = -1; e->mgl[t][k].last = -1; }
 }
 
 /* ---- gates ---- */
@@ -117,12 +121,91 @@ static int32_t drift_delay(const engine_t *e, int t) {
     return (int32_t)((e->drift[t] - floor(e->drift[t])) * samples_per_pulse(e));
 }
 
+/* ---- pass capture ---- */
+
+static eng_pass_t *pass_buf(engine_t *e, int t, int32_t P) {
+    eng_pass_t *b = &e->pass[t][((P % 3) + 3) % 3];
+    if (b->pass != P || b->epoch != e->pass_epoch[t]) { b->pass = P; b->epoch = e->pass_epoch[t]; b->n = 0; b->ncc = 0; }
+    return b;
+}
+/* The pass (and step) place u (1/24 pulses from the origin) belongs to: by its nearest step (early notes go with theirs). */
+static int32_t pass_of(const eng_track_t *tr, int32_t u, int32_t *rel) {
+    const int32_t su = tr->pps * ENG_PASS_U, len = tr->length > 0 ? tr->length : 1;
+    const int32_t step = (u + su / 2) / su, P = step / len;
+    *rel = u - P * len * su;
+    return P;
+}
+static void pass_note(engine_t *e, int t, int note, int vel, int32_t len_samples) {
+    if (!e->playing || e->pulse < 0 || t < 0 || t >= ENG_TRACKS) return;
+    const eng_track_t *tr = &e->tracks[t];
+    const int32_t u = e->cap_ct1 ? e->cap_ct1 - 1 : e->cur_tp[t] * ENG_PASS_U;
+    if (u < 0) return;
+    int32_t rel;
+    const int32_t P = pass_of(tr, u, &rel);
+    if (P < e->pass_from[t]) return;
+    eng_pass_t *b = pass_buf(e, t, P);
+    if (b->n >= ENG_PASS_NOTES) return;
+    const double spp = samples_per_pulse(e);
+    int32_t len = len_samples == ENG_GATE_INF ? -1 : (int32_t)(len_samples * ENG_PASS_U / (spp > 0 ? spp : 1));
+    if (len > 32767) len = 32767;
+    b->note[b->n++] = (eng_pass_note_t){ rel, (int16_t)len, (int8_t)note, (int8_t)vel };
+}
+void eng_pass_cc(engine_t *e, int t, int num, int ch, int val) {
+    if (!e->playing || e->pulse < 0 || t < 0 || t >= ENG_TRACKS || e->cur_tp[t] < 0) return;
+    const eng_track_t *tr = &e->tracks[t];
+    int32_t rel;
+    const int32_t P = pass_of(tr, e->cur_tp[t] * ENG_PASS_U, &rel);
+    if (P < e->pass_from[t]) return;
+    eng_pass_t *b = pass_buf(e, t, P);
+    const int32_t su = tr->pps * ENG_PASS_U, st = (rel + su / 2) / su;
+    for (int i = b->ncc - 1; i >= 0; i--) {               /* the step's last value: one per CC a step */
+        eng_pass_cc_t *c = &b->cc[i];
+        if ((c->u + su / 2) / su != st) break;
+        if (c->num == num && c->ch == ch) { c->val = (int8_t)val; return; }
+    }
+    if (b->ncc < ENG_PASS_CCS) b->cc[b->ncc++] = (eng_pass_cc_t){ rel, (int8_t)num, (int8_t)ch, (int8_t)val, 0 };
+}
+static void pass_take(engine_t *e, int t) {
+    const int32_t P = e->pass_done[t];
+    const eng_pass_t *b = &e->pass[t][((P % 3) + 3) % 3];
+    e->snap.id++;
+    e->snap.track = t;
+    e->snap.ok = P >= 0 && b->pass == P && b->epoch == e->pass_epoch[t];
+    e->snap.plen = e->tracks[t].length * e->tracks[t].pps * ENG_PASS_U;
+    e->snap.pps = e->tracks[t].pps;
+    if (e->snap.ok) e->snap.p = *b; else { e->snap.p.n = 0; e->snap.p.ncc = 0; }
+}
+void eng_pass_snap(engine_t *e, int track) {
+    if (track < 0 || track >= ENG_TRACKS) return;
+    const int32_t P = e->pass_done[track];
+    const eng_pass_t *b = &e->pass[track][((P % 3) + 3) % 3];
+    if (P >= 0 && b->pass == P && b->epoch == e->pass_epoch[track]) { e->pass_arm = -1; pass_take(e, track); }
+    else e->pass_arm = track;                             /* none yet: the next whole pass */
+}
+/* At each of track t's steps: a new run (start, loop, speed changed, or it
+ * went back) starts counting from the next pass; a pass just ended is done. */
+static void pass_step(engine_t *e, int t, const eng_track_t *tr, int32_t tp, int32_t pos) {
+    const int32_t key = tr->start * 65536 + tr->length * 128 + tr->pps;
+    const int32_t len = tr->length > 0 ? tr->length : 1;
+    if (key != e->pass_key[t] || tp < e->pass_last_tp[t]) {
+        e->pass_key[t] = key; e->pass_epoch[t]++; e->pass_done[t] = -1;
+        e->pass_from[t] = pos / len + (pos % len ? 1 : 0);
+    }
+    e->pass_last_tp[t] = tp;
+    if (pos % len == 0 && pos / len - 1 >= e->pass_from[t]) {
+        e->pass_done[t] = pos / len - 1;
+        if (e->pass_arm == t) { e->pass_arm = -1; pass_take(e, t); }
+    }
+}
+
 static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_samples) {
     if (ch >= 0 && ch < ENG_TRACKS && !e->no_drift) {
-        const int32_t d = drift_delay(e, ch) + e->feel_late;   /* (+ swing / GROOVE: the tick modes) */
+        const int32_t dd = drift_delay(e, ch), d = dd + e->feel_late;   /* (+ swing / GROOVE: the tick modes) */
         if (d > 0) {
             if (e->npending >= ENG_MAX_PENDING) { e->gate_overflows++; return; }
-            e->pending[e->npending++] = (eng_pending_t){ (int8_t)ch, (int8_t)note, (int8_t)vel, 1, d + e->pend_elapsed, len_samples, (int16_t)e->cur_step1 };
+            const double spp = samples_per_pulse(e);
+            const int32_t ct1 = e->cap_ct1 ? e->cap_ct1 : e->cur_tp[ch] >= 0 ? e->cur_tp[ch] * ENG_PASS_U + (int32_t)(dd * ENG_PASS_U / (spp > 0 ? spp : 1)) + 1 : 0;   /* (the feel left out) */
+            e->pending[e->npending++] = (eng_pending_t){ (int8_t)ch, (int8_t)note, (int8_t)vel, 1, d + e->pend_elapsed, len_samples, (int16_t)e->cur_step1, ct1 };
             return;
         }
     }
@@ -139,7 +222,7 @@ static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_sample
         const lfo_t *lf = &e->lfo[ch];
         const float lv = lfo_now(lf);
         const int kit = e->tracks[ch].drum.on;   /* a drum kit: each note is a drum, never moved */
-        int deg = kit ? 0 : e->ktrans[ch] + (e->tracks[ch].mel && !e->noperf[ch] ? e->gtrans : 0) + eng_follow_degrees(e, ch) + eng_follow_phrase(e, ch);   /* (+ Session TRNS: MEL tracks) */   /* the keyboard (Performance), FOLLOW (+ PHRS): in scale steps */
+        int deg = kit ? 0 : e->ktrans[ch] + (e->tracks[ch].mel && !e->noperf[ch] ? ((e->msong_on >> ch) & 1u ? e->msong[ch] : e->gtrans) : 0) + eng_follow_degrees(e, ch) + eng_follow_phrase(e, ch);   /* (+ Session TRNS: MEL tracks) */   /* the keyboard (Performance), FOLLOW (+ PHRS): in scale steps */
         if (lv != 0.0f) {
             if (lf->dest == LFO_VELO) vel = clampi(vel + (int)lroundf(lv * 64.0f), 1, 127);
             else if (lf->dest == LFO_LEN && len_samples != ENG_GATE_INF) { len_samples = (int32_t)(len_samples * powf(2.0f, lv * 2.0f)); if (len_samples < 1) len_samples = 1; }   /* x1/4 .. x4 */
@@ -164,6 +247,7 @@ static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_sample
     gate_remove(e, ch, note);
     if (e->ngates >= ENG_MAX_GATES) { e->gate_overflows++; return; }
     mo_note_on(e->out, ch, note, vel);
+    pass_note(e, ch, note, vel, len_samples);             /* (as it went out: every change in) */
     if (ch >= 0 && ch < ENG_TRACKS) e->played[ch][note >> 5] |= 1u << (note & 31);
     if (ch >= 0 && ch < 32) e->trig_mask |= 1u << ch;   /* channel = track */
     e->gates[e->ngates++] = (eng_gate_t){ (int8_t)ch, (int8_t)note, len_samples < 1 ? 1 : len_samples, (int16_t)step1, 0 };
@@ -275,12 +359,16 @@ static void schedule_step(engine_t *e, const eng_track_t *tr, const eng_step_t *
         for (int i = 0; i < e->ngates; i++)
             if (e->gates[i].step1 == idx + 1 && e->gates[i].ch == tr->channel) e->gates[i].stale = wait;
     }
+    const double spp = samples_per_pulse(e);
+    const int32_t tp = track_tp(e, tr);
     for (int h = 0; h < hits; h++) {
         for (int k = 0; k < s->count; k++) {
             int32_t d = delay + (int32_t)(h * slot) + k * strum;
             if (e->npending >= ENG_MAX_PENDING) { e->gate_overflows++; return; }
+            const int32_t d0 = delay + k * strum;            /* (every hit of a ratchet logged at its first's place: one step) */
+            const int32_t ct1 = tp >= 0 ? tp * ENG_PASS_U + (int32_t)(((d0 < 0 ? 0 : d0) - e->sched_feel + dd) * ENG_PASS_U / (spp > 0 ? spp : 1)) + 1 : 0;
             e->pending[e->npending++] = (eng_pending_t){
-                (int8_t)tr->channel, s->notes[k], (int8_t)eng_ratchet_vel(s->vel, hits, h, s->rvel), 1, (d < 0 ? 0 : d) + dd, len, (int16_t)(inf ? idx + 1 : 0) };
+                (int8_t)tr->channel, s->notes[k], (int8_t)eng_ratchet_vel(s->vel, hits, h, s->rvel), 1, (d < 0 ? 0 : d) + dd, len, (int16_t)(inf ? idx + 1 : 0), ct1 > 0 ? ct1 : 1 };
         }
     }
 }
@@ -640,8 +728,10 @@ static void arp_emit(engine_t *e, eng_track_t *tr, eng_arp_run_t *r, int32_t j, 
     for (int h = 1; h < sh.hits; h++) {                            /* a ratchet: the rest of the slot's hits, a little softer */
         if (e->npending >= ENG_MAX_PENDING) { e->gate_overflows++; return; }
         const int v = sh.vel * (100 - 12 * h) / 100;
+        const int t = (int)(tr - e->tracks);
+        const int32_t ct1 = t >= 0 && t < ENG_TRACKS && e->cur_tp[t] >= 0 ? e->cur_tp[t] * ENG_PASS_U + (int32_t)(drift_delay(e, tr->channel) * ENG_PASS_U / samples_per_pulse(e)) + 1 : 0;   /* (at the first hit's place) */
         e->pending[e->npending++] = (eng_pending_t){ (int8_t)tr->channel, (int8_t)note, (int8_t)(v < 1 ? 1 : v), 1,
-            (int32_t)(slot * h / sh.hits) + late + drift_delay(e, tr->channel), gate, 0 };
+            (int32_t)(slot * h / sh.hits) + late + drift_delay(e, tr->channel), gate, 0, ct1 };
     }
 }
 
@@ -803,7 +893,7 @@ static void drum_step(const engine_t *e, int t, const eng_track_t *tr, int k, in
         if ((l->epat >> i) & 1) {
             hit = 1;
             s->vel = l->evel[i] ? l->evel[i] : l->vel; s->len32 = l->len32; s->prob = 100; s->ratchet = 1;
-            acc = (int)((l->accent >> i) & 1);
+            acc = (int)((l->accent[i >> 6] >> (i & 63)) & 1);
         }
     } else {
         const int idx = tr->start + eng_dir_index(tr->dir, p, tr->length);
@@ -812,13 +902,13 @@ static void drum_step(const engine_t *e, int t, const eng_track_t *tr, int k, in
             hit = 1;
             s->vel = h->vel; s->len32 = h->len32; s->cond = h->cond; s->prob = h->prob;
             s->ratchet = h->ratchet; s->rvel = h->rvel; s->nudge = h->nudge;
-            acc = (int)((l->accent >> idx) & 1);
+            acc = (int)((l->accent[idx >> 6] >> (idx & 63)) & 1);
         }
     }
     if (hit) {
         s->count = 1;
         s->notes[0] = l->note;
-        if (l->accent && tr->accent) s->vel = (uint8_t)accent_vel(s->vel, acc, tr->accent);   /* a lane with accents */
+        if ((l->accent[0] | l->accent[1]) && tr->accent) s->vel = (uint8_t)accent_vel(s->vel, acc, tr->accent);   /* a lane with accents */
     }
     if (tr->hum && !hum_apply(tr, t, k, p, acc, hit, s, flam)) { s->count = 0; return; }
     if (!s->count) return;
@@ -888,6 +978,7 @@ void eng_set_accent(engine_t *e, int track, int accent) {
 void eng_set_hum(engine_t *e, int track, int amount) {
     if (track < 0 || track >= ENG_TRACKS) return;
     tgt(e, track)->hum = clampi(amount, 0, ENG_HUM_MAX);
+    if (!e->bank_edit) e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_HUM);
 }
 
 void eng_set_track_role(engine_t *e, int track, int role) {
@@ -908,6 +999,7 @@ void eng_set_follow(engine_t *e, int track, int on, int harm, int mode) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->tracks[track].follow = on ? 1 : 0;
     e->tracks[track].harm = clampi(harm, -14, 14);
+    e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_HARM);
     e->tracks[track].fmode = mode ? 1 : 0;
 }
 void eng_set_chord_src(engine_t *e, int track) {
@@ -1027,7 +1119,7 @@ void eng_set_drum_choke(engine_t *e, int track, int lane, int group) {
 }
 
 void eng_set_drum_lane(engine_t *e, int track, int lane, int note, int vel, int len32, int prob, int mute,
-                       int shift, int esteps, int ehits, int erot, uint64_t accent) {
+                       int shift, int esteps, int ehits, int erot, const uint64_t *accent) {
     if (track < 0 || track >= ENG_TRACKS || lane < 0 || lane >= ENG_DRUM_LANES) return;
     eng_lane_t *l = &tgt(e, track)->drum.lane[lane];
     l->note = (int8_t)clampi(note, 0, 127);
@@ -1041,7 +1133,7 @@ void eng_set_drum_lane(engine_t *e, int track, int lane, int note, int vel, int 
     if (es != l->esteps || ep != l->epat) memset(l->evel, 0, sizeof l->evel);   /* hits moved: their edits are sent again */
     l->esteps = es;
     l->epat = ep;
-    l->accent = accent;
+    for (int w = 0; w < ENG_MAX_STEPS / 64; w++) l->accent[w] = accent ? accent[w] : 0;
 }
 
 void eng_set_drum_hit(engine_t *e, int track, int lane, int index, int on, int vel, int len32, int nudge,
@@ -1062,6 +1154,12 @@ void eng_set_drum_evel(engine_t *e, int track, int lane, int offset, const int32
     if (track < 0 || track >= ENG_TRACKS || lane < 0 || lane >= ENG_DRUM_LANES) return;
     eng_lane_t *l = &tgt(e, track)->drum.lane[lane];
     for (int k = 0; k < n; k++) if (offset + k >= 0 && offset + k < ENG_MAX_STEPS) l->evel[offset + k] = (uint8_t)clampi(vel[k], 0, 127);
+}
+
+void eng_set_drum_lane_hits(engine_t *e, int track, int lane, const uint64_t *on) {
+    if (track < 0 || track >= ENG_TRACKS || lane < 0 || lane >= ENG_DRUM_LANES) return;
+    eng_lane_t *l = &tgt(e, track)->drum.lane[lane];
+    for (int i = 0; i < ENG_MAX_STEPS; i++) if (!((on[i >> 6] >> (i & 63)) & 1)) l->hits[i].on = 0;
 }
 
 void eng_drum_clear(engine_t *e, int track) {
@@ -1089,6 +1187,140 @@ static void hum_schedule(engine_t *e, const eng_track_t *tr, const eng_step_t *s
     schedule_step(e, tr, s, step_samples, delay, idx);
 }
 
+/* ---- motion ---- */
+
+static void mot_unkeep(engine_t *e, int t, int m);
+
+void eng_set_motion(engine_t *e, int track, int lane, int from, const int32_t *v, int n) {
+    if (track < 0 || track >= ENG_TRACKS || lane < 0 || lane >= ENG_MOT_LANES) return;
+    eng_track_t *tr = tgt(e, track);
+    for (int k = 0; k < n; k++) {
+        const int i = from + k;
+        if (i < 0 || i >= ENG_MAX_STEPS) continue;
+        tr->mot[lane][i] = (int16_t)(v[k] <= ENG_MOT_NONE ? ENG_MOT_NONE : clampi(v[k], -32767, 32767));
+    }
+    int any = 0;
+    for (int i = 0; i < ENG_MAX_STEPS && !any; i++) any = tr->mot[lane][i] != ENG_MOT_NONE;
+    if (any) tr->mot_on |= (uint16_t)(1u << lane); else tr->mot_on &= (uint16_t)~(1u << lane);
+}
+
+void eng_clear_motion(engine_t *e, int track, int lane) {
+    if (track < 0 || track >= ENG_TRACKS || lane >= ENG_MOT_LANES) return;
+    eng_track_t *tr = tgt(e, track);
+    for (int m = lane < 0 ? 0 : lane; m < (lane < 0 ? ENG_MOT_LANES : lane + 1); m++) {
+        for (int i = 0; i < ENG_MAX_STEPS; i++) tr->mot[m][i] = ENG_MOT_NONE;
+        tr->mot_on &= (uint16_t)~(1u << m);
+        if (!e->bank_edit && m >= 8) mot_unkeep(e, track, m);
+    }
+}
+
+void eng_set_motion_cc(engine_t *e, int track, int k, int num, int ch, int base) {
+    if (track < 0 || track >= ENG_TRACKS || k < 0 || k >= 8) return;
+    e->mcc[track][k].num = (int8_t)clampi(num, 0, 127);
+    e->mcc[track][k].ch = (int8_t)(ch < 0 ? -1 : clampi(ch, 0, 15));
+    e->mcc[track][k].base = (int16_t)(base < 0 ? -1 : clampi(base, 0, 127));
+}
+
+/* A lane's own setting back (what motion replaced). */
+static void mot_unkeep(engine_t *e, int t, int m) {
+    if (m == ENG_MOT_SONG) { e->msong_on &= ~(1u << t); return; }
+    if (!(e->mot_saved[t] & (1u << m))) return;
+    const int32_t v = e->mot_live[t][m];
+    switch (m) {
+    case ENG_MOT_TRANS: e->ktrans[t] = v; break;
+    case ENG_MOT_LDEP:  e->lfo[t].depth = v; break;
+    case ENG_MOT_LRATE: e->lfo[t].rate = v; break;
+    case ENG_MOT_HARM:  e->tracks[t].harm = v; break;
+    case ENG_MOT_HUM:   e->tracks[t].hum = v; break;
+    default: break;
+    }
+    e->mot_saved[t] &= (uint16_t)~(1u << m);
+}
+
+void eng_motion_hold(engine_t *e, int track, int lanes) {
+    if (track < 0 || track >= ENG_TRACKS) return;
+    e->mot_hold[track] = (uint16_t)lanes;
+    for (int k = 0; k < 8; k++) if (lanes & (1 << k)) e->mgl[track][k].len = 0;   /* the hand has it: no glide */
+    for (int m = 8; m < ENG_MOT_LANES; m++) if (lanes & (1 << m)) mot_unkeep(e, track, m);   /* and its own setting */
+}
+
+static void mot_cc_send(engine_t *e, int t, int k, int v) {
+    if (v == e->mgl[t][k].last) return;
+    const int ch = e->mcc[t][k].ch;
+    if (ch >= 0) mo_cc_on(e->out, t, ch, e->mcc[t][k].num, v); else mo_cc(e->out, t, e->mcc[t][k].num, v);
+    eng_pass_cc(e, t, e->mcc[t][k].num, ch, v);
+    e->mgl[t][k].last = (int16_t)v;
+    lfo_t *l = &e->lfo[t];                                /* an LFO on this CC moves from here now */
+    if (l->dest == LFO_CC && l->cc == e->mcc[t][k].num && l->cc_ch == ch) l->cc_base = v;
+}
+
+/* Keep a live value before motion replaces it (put back at Stop). */
+static void mot_keep(engine_t *e, int t, int m, int32_t live) {
+    if (e->mot_saved[t] & (1u << m)) return;
+    e->mot_saved[t] |= (uint16_t)(1u << m);
+    e->mot_live[t][m] = live;
+}
+
+/* Track t's step idx has come round: its motion. The CC knobs glide on to
+ * the next step's value (if it has one) over the step. */
+static void motion_step(engine_t *e, int t, eng_track_t *tr, int idx, int next, double step_samples) {
+    const uint16_t on = tr->mot_on & (uint16_t)~e->mot_hold[t];
+    if (idx < 0 || idx >= ENG_MAX_STEPS) return;
+    for (int m = 0; m < ENG_MOT_LANES; m++) {
+        if (e->mot_hold[t] & (1u << m)) continue;
+        if (!(on & (1u << m))) { if (m >= 8) mot_unkeep(e, t, m); continue; }   /* (a pattern without it: its own setting) */
+        const int v = tr->mot[m][idx];
+        if (m < 8) {
+            const int nv = next >= 0 && next < ENG_MAX_STEPS ? tr->mot[m][next] : ENG_MOT_NONE;
+            if (v != ENG_MOT_NONE) mot_cc_send(e, t, m, clampi(v, 0, 127));
+            else if (e->mcc[t][m].base >= 0) mot_cc_send(e, t, m, e->mcc[t][m].base);   /* nothing recorded here: the knob's own */
+            if (v != ENG_MOT_NONE && nv != ENG_MOT_NONE && nv != v) {
+                e->mgl[t][m].from = (int16_t)clampi(v, 0, 127); e->mgl[t][m].to = (int16_t)clampi(nv, 0, 127);
+                e->mgl[t][m].at = 0; e->mgl[t][m].len = (int32_t)step_samples;
+            } else e->mgl[t][m].len = 0;
+            continue;
+        }
+        if (v == ENG_MOT_NONE) { mot_unkeep(e, t, m); continue; }   /* nothing recorded here: its own setting */
+        switch (m) {
+        case ENG_MOT_SONG:  e->msong[t] = clampi(v, -48, 48); e->msong_on |= 1u << t; break;
+        case ENG_MOT_TRANS: mot_keep(e, t, m, e->ktrans[t]); e->ktrans[t] = clampi(v, -48, 48); break;
+        case ENG_MOT_LDEP:  mot_keep(e, t, m, e->lfo[t].depth); e->lfo[t].depth = clampi(v, -100, 100); break;
+        case ENG_MOT_LRATE: mot_keep(e, t, m, e->lfo[t].rate); e->lfo[t].rate = e->lfo[t].sync ? clampi(v, 1, 96 * 64) : clampi(v, 50, 30000); break;
+        case ENG_MOT_HARM:  mot_keep(e, t, m, tr->harm); tr->harm = clampi(v, -14, 14); break;
+        case ENG_MOT_HUM:   mot_keep(e, t, m, tr->hum); tr->hum = clampi(v, 0, ENG_HUM_MAX); break;
+        default: break;
+        }
+    }
+}
+
+/* The CC glides, a block on. */
+static void motion_glide(engine_t *e, int frames) {
+    for (int t = 0; t < ENG_TRACKS; t++)
+        for (int k = 0; k < 8; k++) {
+            __typeof__(e->mgl[0][0]) *g = &e->mgl[t][k];
+            if (g->len <= 0) continue;
+            g->at += frames;
+            if (g->at >= g->len) { g->len = 0; continue; }       /* the next step sends its own */
+            mot_cc_send(e, t, k, g->from + (int)((double)(g->to - g->from) * g->at / g->len));
+        }
+}
+
+/* Stop: the live values motion replaced come back. */
+static void motion_restore(engine_t *e) {
+    for (int t = 0; t < ENG_TRACKS; t++) {
+        const uint16_t s = e->mot_saved[t];
+        for (int k = 0; k < 8; k++) e->mgl[t][k].len = 0;
+        e->msong_on &= ~(1u << t);
+        if (!s) continue;
+        if (s & (1u << ENG_MOT_TRANS)) e->ktrans[t] = e->mot_live[t][ENG_MOT_TRANS];
+        if (s & (1u << ENG_MOT_LDEP)) e->lfo[t].depth = e->mot_live[t][ENG_MOT_LDEP];
+        if (s & (1u << ENG_MOT_LRATE)) e->lfo[t].rate = e->mot_live[t][ENG_MOT_LRATE];
+        if (s & (1u << ENG_MOT_HARM)) e->tracks[t].harm = e->mot_live[t][ENG_MOT_HARM];
+        if (s & (1u << ENG_MOT_HUM)) e->tracks[t].hum = e->mot_live[t][ENG_MOT_HUM];
+        e->mot_saved[t] = 0;
+    }
+}
+
 static void fire_steps(engine_t *e) {
     double spp = samples_per_pulse(e);
     for (int t = 0; t < ENG_TRACKS; t++) {
@@ -1098,8 +1330,11 @@ static void fire_steps(engine_t *e) {
         int32_t pos = tp / tr->pps;
         int fresh = tr->fresh;
         tr->fresh = 0;
+        pass_step(e, t, tr, tp, pos);
         if (tr->muted) continue;
         if (t == 0) e->steps_fired++;
+        if (tr->mot_on || e->mot_saved[t] || ((e->msong_on >> t) & 1u))   /* motion: before its notes (a transpose lands on them) */
+            motion_step(e, t, tr, tr->start + eng_dir_index(tr->dir, pos, tr->length), tr->start + eng_dir_index(tr->dir, pos + 1, tr->length), spp * tr->pps);
         if (e->rep[t].rate) continue;         /* beat repeat: it plays instead; the track keeps its place */
         if (tr->euc.on || tr->gen.on || tr->poly.on) continue;   /* Euclid / Gen / POLY: they play instead */
         if (tr->drum.on || tr->arp.on) inf_release(e, tr->channel, -1, 0);   /* (no INF notes there) */
@@ -1119,17 +1354,25 @@ static void fire_steps(engine_t *e) {
         const eng_step_t *s = phrase_step(e, tr, &tr->steps[si], pos, &tmp_s);
         s = track_hum(tr, t, s, pos, &hum_s, &flam_s);         /* a DRUM-type track's HUM (the same at either boundary) */
         const int grooved = e->groove.on && (e->groove.mel || !tr->mel);   /* GROOVE: DRUMS only leaves MEL tracks as written */
+        const int nud_s = s->nudge;                            /* (before GROOVE: its move is the song's, left out of pass capture) */
         if (grooved && s->count) { gro_s = *s; groove_apply(e, tr, pos, tr->trole, &gro_s); s = &gro_s; }
         if (s->len32 != ENG_LEN_INF || !s->count) inf_release(e, tr->channel, si, 0);   /* its place passed, no longer INF: its drone ends */
         if (s->nudge >= 0 || fresh) {
-            if (step_plays(e, t, s, pos))
+            if (step_plays(e, t, s, pos)) {
+                e->sched_feel = sw_now + (s->nudge >= 0 ? (int32_t)(s->nudge * tick) : 0) - (nud_s >= 0 ? (int32_t)(nud_s * tick) : 0);
                 hum_schedule(e, tr, s, flam_s, step_samples, sw_now + (s->nudge >= 0 ? (int32_t)(s->nudge * tick) : 0), si);
+                e->sched_feel = 0;
+            }
         }
         const eng_step_t *nx = phrase_step(e, tr, &tr->steps[ni], pos + 1, &tmp_n);
         nx = track_hum(tr, t, nx, pos + 1, &hum_n, &flam_n);
+        const int nud_n = nx->nudge;
         if (grooved && nx->count) { gro_n = *nx; groove_apply(e, tr, pos + 1, tr->trole, &gro_n); nx = &gro_n; }
-        if (nx->nudge < 0 && step_plays(e, t, nx, pos + 1))
+        if (nx->nudge < 0 && step_plays(e, t, nx, pos + 1)) {
+            e->sched_feel = sw_next + (int32_t)((nx->nudge - nud_n) * tick);
             hum_schedule(e, tr, nx, flam_n, step_samples, sw_next + (int32_t)((24 + nx->nudge) * tick), ni);
+            e->sched_feel = 0;
+        }
     }
 }
 
@@ -1142,9 +1385,9 @@ static void run_pending(engine_t *e, int frames_elapsed) {
         if (p->delay <= 0) {
             const eng_pending_t q = *p;
             e->pending[i] = e->pending[--e->npending];     /* out first: play_note may queue it again (DRIFT) */
-            e->no_drift = q.drifted; e->cur_step1 = q.step1;
+            e->no_drift = q.drifted; e->cur_step1 = q.step1; e->cap_ct1 = q.ct1;
             play_note(e, q.ch, q.note, q.vel, q.len);
-            e->no_drift = 0; e->cur_step1 = 0;
+            e->no_drift = 0; e->cur_step1 = 0; e->cap_ct1 = 0;
             continue;
         } else {
             i++;
@@ -1242,6 +1485,7 @@ void eng_set_fill(engine_t *e, int on) { e->fill = on ? 1 : 0; }
 void eng_set_lfo(engine_t *e, int track, int on, int shape, int dest, int depth, int sync, int rate, int retrig, int uni, int cc, int cc_ch, int cc_base) {
     if (track < 0 || track >= ENG_TRACKS) return;
     lfo_t *l = &e->lfo[track];
+    e->mot_saved[track] &= (uint16_t)~((1u << ENG_MOT_LDEP) | (1u << ENG_MOT_LRATE));
     l->on = on ? 1 : 0;
     l->shape = clampi(shape, 0, LFO_SHAPES - 1);
     l->dest = clampi(dest, 0, LFO_DESTS - 1);
@@ -1264,6 +1508,7 @@ void eng_set_noperf(engine_t *e, int track, int on) { if (track >= 0 && track < 
 void eng_set_ktrans(engine_t *e, int track, int semis) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->ktrans[track] = clampi(semis, -48, 48);
+    e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_TRANS);
 }
 
 static void click(engine_t *e, int accent, int countin) {
@@ -1624,6 +1869,7 @@ static void stop(engine_t *e) {
     if (e->sw_at >= 0) do_switch(e, 0);   /* a waiting switch: the new patterns are ready for the next start */
     e->playing = 0;
     e->pos = -1;
+    motion_restore(e);                    /* what motion replaced: the live values again */
     for (int t = 0; t < ENG_TRACKS; t++) e->tracks[t].arp.step.active = 0;   /* live pad arps keep going */
     eng_release_all(e);
     e->sweep_in[0] = e->sample_rate * 3 / 100;           /* ~30 ms */
@@ -1803,7 +2049,7 @@ void eng_block(engine_t *e, int frames, float host_bpm) {
             if (l->on && l->dest == LFO_CC) {
                 l->cc_wait -= frames;
                 const int v = lfo_cc_value(l);
-                if (v != l->cc_last && l->cc_wait <= 0) { if (l->cc_ch >= 0) mo_cc_on(e->out, t, l->cc_ch, l->cc, v); else mo_cc(e->out, t, l->cc, v); l->cc_last = v; l->cc_wait = e->sample_rate / 200; }
+                if (v != l->cc_last && l->cc_wait <= 0) { if (l->cc_ch >= 0) mo_cc_on(e->out, t, l->cc_ch, l->cc, v); else mo_cc(e->out, t, l->cc, v); eng_pass_cc(e, t, l->cc, l->cc_ch, v); l->cc_last = v; l->cc_wait = e->sample_rate / 200; }
             } else l->cc_last = -1;
             /* The track's timing, at most half a pulse a pulse (so a step is
              * never skipped or played twice). WOBBLE: the LFO moves it, depth
@@ -1821,6 +2067,7 @@ void eng_block(engine_t *e, int frames, float host_bpm) {
             }
         }
     }
+    if (e->playing) motion_glide(e, frames);
     /* Anything just queued with no delay (un-nudged notes) starts this block. */
     run_pending(e, 0);
 }

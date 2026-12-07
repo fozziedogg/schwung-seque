@@ -10,8 +10,8 @@ import { drumDefaults, ACCENT_DEFAULT } from "./drum.mjs";
 
 export const TRACKS = 16;
 export const PAGE = 16;                /* steps on one page (the 16 step buttons) */
-export const PAGES = 4;                /* pages per track */
-export const STEPS = PAGE * PAGES;     /* 64: steps a track can hold */
+export const PAGES = 8;                /* pages per track */
+export const STEPS = PAGE * PAGES;     /* 128: steps a track can hold (8 bars of 16ths) */
 
 /* One colour per track from Move's palette (Schwung constants.mjs), chosen
  * to be easy to tell apart. Each index 1-26 has a dim partner at 63 + 2i. */
@@ -208,6 +208,7 @@ export function createTrack() {
         gen: { dens: 50, range: 7, move: 2, seed: 1, steps: 16, vel: 100, len: 2, rate: SPEED_DEFAULT, pool: [], mute: [], rot: 0 },   /* Gen: a live line (generate.mjs) */
         genBase: -1,
         drum: drumDefaults(),                             /* Drum mode: 16 lanes (drum.mjs) */
+        motion: {},                                       /* recorded controls per step (motion.mjs) */
         accent: ACCENT_DEFAULT,                           /* velocity added to accented hits (Drum ACNT, Euclid ACC) */
         hum: 0,                                           /* HUM 0..16 (Performance knob 5), live feel: a Drum kit or a DRUM-type track */
         dtype: 0,                                         /* Track Type: 0 MEL (moves with the key / scale), 1 DRUM (never; HUM and ROLE on Performance). Drum mode: always DRUM */
@@ -283,6 +284,7 @@ export function createStepHold() {
         get pressAt() { return pressAt; },
         press(step, now = Date.now()) { held = step; pressAt = now; edited = false; knobbed = false; },
         knobEdit() { if (held >= 0) knobbed = true; },
+        get used() { return edited || knobbed; },   /* the last hold edited its step(s) (still known after it's let go) */
         /* `note` may be one note or a chord (Chords mode): the first press
          * replaces the step; later ones add it, or remove it if all there. */
         pad(step, notes, note) {

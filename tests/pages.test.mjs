@@ -9,7 +9,8 @@ test("pages: page of a step; the loop's last page; the furthest page (+ page)", 
     assert.equal(loopLastPage(tr), 0);
     assert.equal(maxPage(tr), 1, "one page loop: the + page after it");
     tr.length = 40; assert.equal(loopLastPage(tr), 2); assert.equal(maxPage(tr), 3);
-    tr.length = 64; assert.equal(maxPage(tr), 3, "never past 4 pages");
+    tr.length = 64; assert.equal(maxPage(tr), 4, "4 pages: the + page after them");
+    tr.length = 128; assert.equal(maxPage(tr), 7, "never past 8 pages"); assert.equal(pageOf(127), 7);
     tr.length = 16; tr.steps[40] = [60];
     assert.equal(maxPage(tr), 3, "a page with steps on it counts, then its + page");
 });

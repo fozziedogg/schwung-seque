@@ -10,13 +10,17 @@
  *
  *   { "devices": [ { "name": "MY SYNTH", "id": "mysynth",
  *       "params": [ ["CUT", "CUTOFF", 74], ["MAC1", "MACRO 1", 46, 15], ... ],
- *       "knobs": ["CUT", "RES", ...] } ] }
+ *       "knobs": ["CUT", "RES", ...],
+ *       "drums": [ ["BD", "KICK", 36], ["SD", "SNARE", 38], ... ] } ] }
  *
  * A parameter: [short (4 characters, the knob grid), name (the knob screen),
  * CC 0-127, channel 1-16 (optional: always that channel, e.g. a device's
  * global macros; otherwise the track's own)]. knobs: up to 8 shorts, the
  * knobs a track starts on (missing ones: the next parameters). id: what a
  * project remembers (default: the name, lower case, letters and digits).
+ * drums (optional): a drum machine's pads, up to 16 of [short, name, note
+ * 0-127]: a USB drum track on this device lays its 16 drums out in this
+ * order, named (no params: the CC knobs are GENERIC's).
  * Anything that doesn't make sense is skipped, never an error.
  */
 
@@ -26,10 +30,11 @@ export const DEVICE_FILE = "devices.json";
 export const DEVICE_MAX = 32;                /* devices in the file */
 export const PARAM_MAX = 128;                /* parameters a device */
 export const SHORT_MAX = 4, NAME_MAX = 14, DEVICE_NAME_MAX = 12;
+export const DRUM_MAP_MAX = 16;              /* drums a device (a drum track's 16 pads) */
 
 /* Generic: plain CC numbers. */
 const GENERIC_PARAMS = Array.from({ length: 128 }, (_, n) => p(n < 100 ? "CC" + n : "C" + n, "CC " + n, n));
-export const GENERIC = { id: "generic", name: "GENERIC", params: GENERIC_PARAMS, knobs: ["CC74", "CC71", "CC73", "CC72", "CC7", "CC10", "CC91", "CC93"] };
+export const GENERIC = { id: "generic", name: "GENERIC", params: GENERIC_PARAMS, knobs: ["CC74", "CC71", "CC73", "CC72", "CC7", "CC10", "CC91", "CC93"], drums: [] };
 
 /* The list to choose from: GENERIC, then devices.json's (setDevices). A live binding: importers see the new list. */
 export let DEVICES = [GENERIC];
@@ -38,12 +43,12 @@ const clean = (s, n) => String(s).toUpperCase().replace(/[^ -~]/g, "").trim().sl
 
 /* One device from devices.json, checked; null if it can't be used. */
 export function validDevice(d) {
-    if (!d || typeof d !== "object" || typeof d.name !== "string" || !Array.isArray(d.params)) return null;
+    if (!d || typeof d !== "object" || typeof d.name !== "string" || !(Array.isArray(d.params) || Array.isArray(d.drums))) return null;
     const name = clean(d.name, DEVICE_NAME_MAX);
     const id = String(typeof d.id === "string" && d.id ? d.id : d.name).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24);
     if (!name || !id || id === "generic") return null;
     const params = [], shorts = new Set(), keys = new Set();
-    for (const x of d.params) {
+    for (const x of Array.isArray(d.params) ? d.params : []) {
         if (params.length >= PARAM_MAX) break;
         if (!Array.isArray(x) || x.length < 3) continue;
         const short = clean(x[0], SHORT_MAX), pname = clean(x[1], NAME_MAX), cc = Number(x[2]);
@@ -55,13 +60,25 @@ export function validDevice(d) {
         shorts.add(short); keys.add(key);
         params.push(p(short, pname, cc, ch ? ch - 1 : undefined));
     }
-    if (!params.length) return null;
+    const drums = [], notes = new Set();
+    for (const x of Array.isArray(d.drums) ? d.drums : []) {
+        if (drums.length >= DRUM_MAP_MAX) break;
+        if (!Array.isArray(x) || x.length < 3) continue;
+        const short = clean(x[0], SHORT_MAX), dname = clean(x[1], NAME_MAX), note = Number(x[2]);
+        if (!short || !dname || !Number.isInteger(note) || note < 0 || note > 127 || notes.has(note)) continue;   /* each note once */
+        notes.add(note);
+        drums.push({ short, name: dname, note });
+    }
+    if (!params.length) return drums.length ? { id, name, params: GENERIC.params, knobs: GENERIC.knobs.slice(), drums } : null;
     const want = (Array.isArray(d.knobs) ? d.knobs : []).map((s) => clean(s, SHORT_MAX)).filter((s) => shorts.has(s));
     const knobs = [...new Set(want)].slice(0, 8);
     for (const x of params) { if (knobs.length >= 8) break; if (!knobs.includes(x.short)) knobs.push(x.short); }
     while (knobs.length < 8) knobs.push(knobs[knobs.length - 1]);  /* fewer than 8 parameters: the last again */
-    return { id, name, params, knobs };
+    return { id, name, params, knobs, drums };
 }
+
+/* A drum machine's name for a note (its drums list), or "". */
+export function drumName(id, note) { const x = deviceOf(id).drums.find((dr) => dr.note === note); return x ? x.name : ""; }
 
 /* devices.json's text -> the devices in it (checked, DEVICE_MAX at most, one per id). */
 export function deviceList(text) {

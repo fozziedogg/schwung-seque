@@ -36,6 +36,7 @@ export function parseStatus(text) {
         if (eq <= 0) continue;
         const key = part.slice(0, eq), raw = part.slice(eq + 1);
         if (key === "lfo") { out.lfo = raw; continue; }     /* per track: a..p (low..high), - = off */
+        if (key === "d") { out.d = raw; continue; }         /* pass capture's items (get_param "pass:"), "." joined */
         if (key === "drf") {                                /* DRIFT: "t_pulses" joined by "." -> { t: pulses } */
             out.drf = {};
             for (const e of raw.split(".")) { const [t, p] = e.split("_").map(Number); if (Number.isInteger(t) && Number.isInteger(p)) out.drf[t] = p; }

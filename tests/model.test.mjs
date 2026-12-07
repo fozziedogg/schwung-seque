@@ -45,7 +45,7 @@ test("hold step + pads: first replaces, then add/remove", () => {
 test("tracks, session pads, note names", () => {
     const t = createTracks();
     assert.equal(t.length, 16);
-    assert.equal(t[0].steps.length, 64, "4 pages");
+    assert.equal(t[0].steps.length, 128, "8 pages");
     assert.equal(t[0].length, 16, "the loop starts as one page");
     assert.equal(sessionPadTrack(8), 0);     /* upper row, left = track 1 */
     assert.equal(sessionPadTrack(15), 7);

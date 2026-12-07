@@ -31,7 +31,7 @@
 #include "lfo.h"
 
 #define ENG_TRACKS      16
-#define ENG_MAX_STEPS   64
+#define ENG_MAX_STEPS   128         /* 8 pages of 16 */
 #define ENG_STEP_NOTES  8
 #define ENG_MAX_GATES   512
 #define ENG_PPQN        24
@@ -40,6 +40,15 @@
 #define ENG_LEN_INF     255         /* a step's LEN = INF: held until its step changes, the track mutes or Stop */
 #define ENG_GATE_INF    0x7FFFFFFF  /* an INF note's gate (never counts down to 0 in a session) */
 #define ENG_PULSES_32ND 3
+/* Motion (user 2026-12-05): a track's controls recorded per step into its
+ * pattern, played back as its steps come round (every mode). Lanes: the 8 CC
+ * knobs (by knob: the CC is the knob's, mcc), the keyboard's transpose (scale
+ * steps), LFO depth, LFO rate (the DSP's units: pulses or ms), FOLLOW's HARM,
+ * HUM, the Session's song keyboard (this track's, in place of the live one).
+ * A step without a value: the control's own setting again. */
+#define ENG_MOT_LANES   14
+#define ENG_MOT_NONE    (-32768)
+enum { ENG_MOT_CC0 = 0, ENG_MOT_TRANS = 8, ENG_MOT_LDEP, ENG_MOT_LRATE, ENG_MOT_HARM, ENG_MOT_HUM, ENG_MOT_SONG };
 #define ENG_NUDGE_MAX   23          /* micro-timing, 24ths of a step, either way */
 #define ENG_MAX_PENDING 2048        /* nudged / ratcheted note-ons waiting to fire */
 #define ENG_RATCHET_MAX 8
@@ -134,7 +143,7 @@ typedef struct {
     int8_t   shift;                 /* lane shift, 24ths of a step (early -, late +) */
     uint8_t  esteps;                /* Euclid: steps (0 = a hand-programmed lane) */
     uint64_t epat;                  /* Euclid: its hits, bit i = step i */
-    uint64_t accent;                /* accented hits: hand = by step, Euclid = by its step */
+    uint64_t accent[ENG_MAX_STEPS / 64];   /* accented hits, bit i = step i: hand = by step, Euclid = by its step */
     uint8_t  role;                  /* HUM: ENG_HUM_* (how this drum is humanized) */
     uint8_t  choke;                 /* choke group: 0 none, 1 A, 2 B (a drum cuts the others in its group) */
     uint8_t  evel[ENG_MAX_STEPS];   /* Euclid: a hit's own velocity by its step (0 = the lane's); cleared when the pattern changes */
@@ -182,6 +191,8 @@ typedef struct {
         eng_lane_t lane[ENG_DRUM_LANES];
     } drum;
     eng_step_t steps[ENG_MAX_STEPS];
+    uint16_t mot_on;                /* motion: lanes with any value (bit per lane) */
+    int16_t  mot[ENG_MOT_LANES][ENG_MAX_STEPS];   /* ENG_MOT_NONE = no value on that step */
 } eng_track_t;
 
 typedef struct {
@@ -198,7 +209,26 @@ typedef struct {
     int32_t delay;                  /* samples until the note-on */
     int32_t len;                    /* gate, samples */
     int16_t step1;                  /* an INF note: its step + 1 (0 = timed) */
+    int32_t ct1;                    /* pass capture: its place on the track (1/24 pulses, swing / GROOVE left out) + 1; 0 = when it sounds */
 } eng_pending_t;
+
+/* Pass capture (user 2026-12-05): each track logs what it actually played,
+ * its last whole loop pass kept, so Shift + Capture can write it as plain
+ * notes: every transpose, FOLLOW / HARM, HUM, EVOL / SHIZ, the LFO and the
+ * probability / condition rolls already in. Places in 1/24 pulses from the
+ * pass's start, the song's swing / GROOVE left out (they stay on); CC: the
+ * last value sent in each step. */
+#define ENG_PASS_NOTES  384
+#define ENG_PASS_CCS    256
+#define ENG_PASS_U      24          /* units a pulse */
+typedef struct { int32_t u; int16_t len; int8_t note, vel; } eng_pass_note_t;   /* len: 1/24 pulses, -1 = INF */
+typedef struct { int32_t u; int8_t num, ch, val, pad; } eng_pass_cc_t;          /* ch -1 = the track's */
+typedef struct {
+    int32_t pass, epoch;            /* which pass of which run (-1 = empty) */
+    int32_t n, ncc;
+    eng_pass_note_t note[ENG_PASS_NOTES];
+    eng_pass_cc_t cc[ENG_PASS_CCS];
+} eng_pass_t;
 
 typedef struct {
     midi_out_t *out;
@@ -273,6 +303,23 @@ typedef struct {
     int32_t no_drift;               /* play_note: this note's drift delay is done */
     int32_t pend_elapsed;           /* run_pending: frames being counted down now */
     int32_t feel_late;              /* Arp / Euclid / Gen / GEARS: swing or GROOVE delay for the notes played now (tick_feel) */
+    /* Motion, live (per track): the CC knobs' CCs, lanes held off while the
+     * hand has them (a knob touched, a key held), CC glides to the next
+     * step's value, and the live values motion replaced (back at Stop). */
+    struct { int8_t num, ch; int16_t base; } mcc[ENG_TRACKS][8];   /* ch -1 = the track's; base: the knob's own value (-1 unknown) */
+    uint32_t msong_on;              /* tracks playing a recorded song transpose (msong) instead of gtrans */
+    int32_t  msong[ENG_TRACKS];
+    uint16_t mot_hold[ENG_TRACKS];
+    struct { int16_t from, to, last; int32_t at, len; } mgl[ENG_TRACKS][8];   /* len 0 = none; last: the value sent (-1 none) */
+    uint16_t mot_saved[ENG_TRACKS]; /* lanes whose live value is kept in mot_live */
+    /* Pass capture: three passes a track (the last whole one, this one, the next's early notes) */
+    eng_pass_t pass[ENG_TRACKS][3];
+    int32_t pass_epoch[ENG_TRACKS], pass_from[ENG_TRACKS], pass_done[ENG_TRACKS], pass_key[ENG_TRACKS], pass_last_tp[ENG_TRACKS];
+    int32_t pass_arm;               /* track waiting for its next whole pass (-1 none) */
+    int32_t sched_feel;             /* schedule_step: the swing / GROOVE part of its delay (left out of ct1) */
+    int32_t cap_ct1;                /* play_note: the note's ct1 (run_pending) */
+    struct { int32_t id, track, ok, plen, pps; eng_pass_t p; } snap;   /* the pass the UI reads */
+    int32_t mot_live[ENG_TRACKS][ENG_MOT_LANES];
     int32_t cur_step1;              /* play_note: the INF step this note is from (+1; 0 = none) */
     int32_t cur_tp[ENG_TRACKS];     /* this pulse's position for each track (pulses from its origin, after DRIFT; -1 = none) */
     int32_t last_tp[ENG_TRACKS];    /* the last position run: DRIFT never runs one twice or skips one */
@@ -365,9 +412,23 @@ void eng_choke(engine_t *e, int ch, int note);
 /* The track's accent amount (Drum accents, Euclid ACC): velocity added. */
 void eng_set_accent(engine_t *e, int track, int accent);
 void eng_set_drum_lane(engine_t *e, int track, int lane, int note, int vel, int len32, int prob, int mute,
-                       int shift, int esteps, int ehits, int erot, uint64_t accent);
+                       int shift, int esteps, int ehits, int erot, const uint64_t *accent);
 void eng_set_drum_hit(engine_t *e, int track, int lane, int index, int on, int vel, int len32, int nudge,
                       int cond, int prob, int ratchet, int rvel);
+/* A lane's hits: every step not in `on` (ENG_MAX_STEPS bits) off; the rest
+ * as they are (sent first with dh), so a lane resend never drops a hit. */
+void eng_set_drum_lane_hits(engine_t *e, int track, int lane, const uint64_t *on);
+/* Motion: values for `n` steps of a lane from `from` (ENG_MOT_NONE = none);
+ * clear a lane (lane < 0: all of them); the CC knob k's CC; lanes the hand
+ * holds (bits). */
+/* Pass capture: snapshot track t's last whole pass for the UI (none yet:
+ * the next one, when it ends); a CC sent on a track (logged). */
+void eng_pass_snap(engine_t *e, int track);
+void eng_pass_cc(engine_t *e, int track, int num, int ch, int val);
+void eng_set_motion(engine_t *e, int track, int lane, int from, const int32_t *v, int n);
+void eng_clear_motion(engine_t *e, int track, int lane);
+void eng_set_motion_cc(engine_t *e, int track, int k, int num, int ch, int base);
+void eng_motion_hold(engine_t *e, int track, int lanes);
 void eng_drum_clear(engine_t *e, int track);
 /* Euclid hits' own velocities, from step `offset` (0 = the lane's). */
 void eng_set_drum_evel(engine_t *e, int track, int lane, int offset, const int32_t *vel, int n);

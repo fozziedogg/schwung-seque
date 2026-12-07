@@ -9,6 +9,7 @@ import { voicePattern } from "../src/lib/euclid.mjs";
 const sent = { internal: [], external: [], params: [], printed: [], font: null, injected: [] };
 let dspStatus = "ver=3,ack=0,play=0,pos=-1,bpm=1200";
 let dspRec = "n=0";
+let dspPass = "";
 
 /* A fake clock: the UI reads time only through Date.now(), so tests move it
  * forward instantly (wait(ms)) instead of sleeping. */
@@ -24,7 +25,7 @@ Object.assign(globalThis, {
     move_midi_internal_send: (p) => (sent.internal.push(p), true),
     move_midi_external_send: (p) => (sent.external.push(p), true),
     host_module_set_param: (k, v) => { sent.params.push([k, v]); },
-    host_module_get_param: (k) => (k === "status" ? dspStatus : k === "rec" ? dspRec : null),
+    host_module_get_param: (k) => (k === "status" ? dspStatus : k === "rec" ? dspRec : k.startsWith("pass:") ? dspPass : null),
     host_suspend_overtake: () => { sent.suspends = (sent.suspends || 0) + 1; },
     shadow_set_overtake_suppress_master_volume: (v) => { sent.suppressVol = v; },
     move_midi_inject_to_move: (p) => { sent.injected.push(p); },
@@ -35,7 +36,8 @@ Object.assign(globalThis, {
         { name: "SYNTH A", params: [["FREQ", "FILT FREQ", 74], ["RES", "RESONANCE", 75], ["FENV", "FILT ENV", 77], ["AATK", "AMP ATTACK", 79],
             ["ADEC", "AMP DECAY", 81], ["AREL", "AMP RELEASE", 83], ["DLY", "DELAY SEND", 84], ["REV", "REVERB SEND", 85]],
           knobs: ["FREQ", "RES", "FENV", "AATK", "ADEC", "AREL", "DLY", "REV"] },
-        { name: "SYNTH B", params: [["SPD", "SPEED", 46], ["STRT", "START", 48], ["MAC1", "MACRO 1", 46, 15]], knobs: ["SPD", "STRT"] },
+        { name: "SYNTH B", params: [["SPD", "SPEED", 46], ["STRT", "START", 48], ["MAC1", "MACRO 1", 46, 15]], knobs: ["SPD", "STRT"],
+          drums: [["BD", "KICK", 35], ["SD", "SNARE", 40]] },
     ] }) : null),
     /* Move's Set: C Major at 98 BPM (an unknown scale name would keep Major) */
     host_get_move_info: () => ({ valid: true, rootNote: 0, scale: "Major", tempo: 98 }),
@@ -489,15 +491,15 @@ test("Delete + mode button clears the track; Delete + a pad held in Session view
     sync();
 });
 
-test("Loop: tap to latch; step buttons 13-16 are pages: two set the loop, double-tap = one page, jog = pages, Shift+jog = steps", async () => {
+test("Loop: tap to latch; step buttons 9-16 are pages: two set the loop, double-tap = one page, jog = pages, Shift+jog = steps", async () => {
     const at = sent.params.length;
     cc(58, 127); cc(58, 0);                              /* tap Loop: latched */
-    step(13); step(13, false); step(12); step(12, false);    /* pages 2 then 1 */
+    step(9); step(9, false); step(8); step(8, false);    /* pages 2 then 1 */
     sync();
     let out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /loop 9 0 32/);
     assert.doesNotMatch(out, /stp 9 (0|1) /, "steps are not edited in Loop mode");
-    step(9); step(9, false); sync();                     /* buttons 1-12 do nothing */
+    step(5); step(5, false); sync();                     /* buttons 1-8 do nothing */
     cc(14, 127);                                         /* jog -1: a page shorter */
     sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 0 16;?.*$/);
@@ -505,11 +507,11 @@ test("Loop: tap to latch; step buttons 13-16 are pages: two set the loop, double
     sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 0 14/);
     wait(350);        /* no accidental double-tap */
-    step(14); step(14, false); step(14); step(14, false);    /* double-tap page 3 */
+    step(10); step(10, false); step(10); step(10, false);    /* double-tap page 3 */
     sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 32 16/);
     wait(350);
-    step(12); step(12, false); step(12); step(12, false);    /* back to page 1 */
+    step(8); step(8, false); step(8); step(8, false);    /* back to page 1 */
     sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 0 16$/);
     const sus = sent.suspends || 0;
@@ -524,13 +526,13 @@ test("Loop: tap to latch; step buttons 13-16 are pages: two set the loop, double
 
 test("Loop held: momentary; releasing after using it leaves Loop mode", () => {
     const at = sent.params.length;
-    cc(58, 127); step(12); step(13); cc(58, 0);            /* hold Loop, pages 1-2, release */
+    cc(58, 127); step(8); step(9); cc(58, 0);            /* hold Loop, pages 1-2, release */
     step(2); step(2, false);                             /* now a normal step tap */
     sync();
     const out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /loop 9 0 32/);
     assert.match(out, /stp 9 2 /);
-    cc(58, 127); cc(58, 0); step(12); step(12, false); step(12); step(12, false); cc(58, 127); cc(58, 0);  /* back to page 1 */
+    cc(58, 127); cc(58, 0); step(8); step(8, false); step(8); step(8, false); cc(58, 127); cc(58, 0);  /* back to page 1 */
     step(2); step(2, false); sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 0 16/);
 });
@@ -557,13 +559,20 @@ test("pages: Right goes to the + page; a step there grows the loop; Shift+Step 1
     out = sent.params.slice(at3).map(([, v]) => v).join(";");
     assert.match(out, /loop 9 0 64/);
     assert.match(out, /stp 9 52 \d+ \d+ -?\d+ \d+ \d+ \d+ \d+ \d+ \d+ \d/, "step 21 copied to 53");
-    cc(49, 127); step(14); step(14, false); cc(49, 0);   /* can't double past 4 pages */
-    cc(56, 127); cc(56, 0); sync();                      /* undo the double */
-    assert.match(sent.params.slice(at3).map(([, v]) => v).join(";"), /loop 9 0 64.*loop 9 0 32/);
+    cc(49, 127); step(14); step(14, false); cc(49, 0);   /* again: 8 pages */
+    sync();
+    assert.match(sent.params.slice(at3).map(([, v]) => v).join(";"), /loop 9 0 128/);
+    assert.match(sent.params.slice(at3).map(([, v]) => v).join(";"), /stp 9 84 /, "step 21 copied to 85 too");
+    const at4 = sent.params.length;
+    cc(49, 127); step(14); step(14, false); cc(49, 0);   /* can't double past 8 pages */
+    sync();
+    assert.doesNotMatch(sent.params.slice(at4).map(([, v]) => v).join(";"), /loop 9 /);
+    cc(56, 127); cc(56, 0); cc(56, 127); cc(56, 0); sync();   /* undo both doubles */
+    assert.match(sent.params.slice(at3).map(([, v]) => v).join(";"), /loop 9 0 128.*loop 9 0 64.*loop 9 0 32/);
     cc(63, 127); cc(63, 0);                              /* page 2: clear step 21 */
     cc(119, 127); step(4); step(4, false); cc(119, 0);
     cc(62, 127); cc(62, 0);
-    cc(58, 127); step(12); step(12, false); step(12); step(12, false); cc(58, 0);   /* loop back to page 1 */
+    cc(58, 127); step(8); step(8, false); step(8); step(8, false); cc(58, 0);   /* loop back to page 1 */
     sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /loop 9 0 16(;[^l]*)?$/);
 });
@@ -1616,7 +1625,7 @@ test("hold a step + press a later empty step: its length reaches there (Move); t
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
     pad(0); pad(0, false); step(2); step(2, false); sync();      /* step 3 */
     const at = sent.params.length;
-    step(2); step(6); step(6, false); step(2, false); sync();     /* hold 3, press 7: 5 steps */
+    step(2); wait(200); step(6); step(6, false); step(2, false); sync();     /* hold 3, press 7: 5 steps */
     const out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /stp 9 2 \d+ 10 /, "length 5 x 1/16 = 10/32");
     assert.doesNotMatch(out, /stp 9 2 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+(;|$)/, "not toggled off");
@@ -1629,7 +1638,7 @@ test("Loop mode + Copy: copy a page, paste it to another (the loop grows to take
     sync(40);
     const at = sent.params.length;
     cc(58, 127); cc(58, 0);                              /* Loop mode (latched) */
-    cc(60, 127); step(12); step(12, false); step(13); step(13, false); cc(60, 0);   /* copy page 1, paste to page 2 */
+    cc(60, 127); step(8); step(8, false); step(9); step(9, false); cc(60, 0);   /* copy page 1, paste to page 2 */
     cc(58, 127); cc(58, 0);                              /* leave Loop mode */
     sync(40);
     let out = sent.params.slice(at).map(([, v]) => v).join(";");
@@ -1766,7 +1775,7 @@ test("Euclid / Gen: Loop sets the steps (the voice shown / the line), from step 
     cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
     toMode3("euc");
     cc(58, 127); cc(58, 0); sync();                      /* Loop: latched */
-    step(13); step(13, false); step(13); step(13, false); sync();   /* page 2, twice: up to its end */
+    step(9); step(9, false); step(9); step(9, false); sync();   /* page 2, twice: up to its end */
     assert.equal(Number(lastCmd(/^ev 9 0 /).split(" ")[4]), 32, "voice A: 32 steps");
     assert.doesNotMatch(cmds().split(";").slice(-20).join(";"), /loop 9 /, "the track loop is left alone");
     cc(49, 127); cc(14, 127); cc(49, 0); sync();         /* Shift + jog back: a step */
@@ -1776,9 +1785,9 @@ test("Euclid / Gen: Loop sets the steps (the voice shown / the line), from step 
     cc(58, 127); cc(58, 0); sync();                      /* Loop off */
     cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Gen */
     cc(58, 127); cc(58, 0); sync();
-    step(14); step(14, false); step(14); step(14, false); sync();
+    step(10); step(10, false); step(10); step(10, false); sync();
     assert.equal(Number(lastCmd(/^gen 9 /).split(" ")[6]), 48, "Gen: 48 steps");
-    step(12); step(12, false); step(12); step(12, false); sync();
+    step(8); step(8, false); step(8); step(8, false); sync();
     assert.equal(Number(lastCmd(/^gen 9 /).split(" ")[6]), 16);
     cc(58, 127); cc(58, 0); sync();
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
@@ -2216,7 +2225,7 @@ test("pattern slots: Performance's top row; linked: all tracks switch; stopped =
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
 });
 
-test("step entry: Shift + Record; pads go on the cursor step and it moves on; Right rests, pads + Right tie, Delete backs up, one undo each", () => {
+test("step entry: hold Record + Play; pads go on the cursor step and it moves on; Right rests, pads + Right tie, Delete backs up, one undo each", () => {
     sync(40);
     const plain = (from) => sent.params.slice(from).map(([, v]) => v).join(";").split(";").map((x) => x.replace(/^\d+\|/, ""));
     const top = () => { wait(500); ticks(5); wait(50); sent.printed.length = 0; needsRedraw(); cc(49, 0); wait(50); ticks(5); return sent.printed.join("|"); };
@@ -2226,7 +2235,7 @@ test("step entry: Shift + Record; pads go on the cursor step and it moves on; Ri
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
     if (/CHRD/.test(top())) { cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync(); }   /* Notes, not Chords */
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
-    cc(49, 127); cc(86, 127); cc(86, 0); cc(49, 0); sync();     /* Shift + Record */
+    cc(86, 127); cc(85, 127); cc(85, 0); cc(86, 0); sync();     /* hold Record + Play */
     assert.equal(recLed(), 11, "Record LED green");
     assert.match(top(), /STEP 1/);
     let at = sent.params.length;
@@ -2264,7 +2273,7 @@ test("step entry: Shift + Record; pads go on the cursor step and it moves on; Ri
     cc(56, 127); cc(56, 0); sync();
     /* holding a step edits it as usual: a second step = its length */
     at = sent.params.length;
-    step(0); step(4); step(4, false); step(0, false); sync();
+    step(0); wait(200); step(4); step(4, false); step(0, false); sync();
     assert.ok(stp(at, 0)[3] > s0[3], "step 1 now reaches step 5");
     assert.match(top(), /STEP 7/);
     /* hold Delete: the sequence cleared, the cursor back on step 1 */
@@ -2278,7 +2287,7 @@ test("step entry: Shift + Record; pads go on the cursor step and it moves on; Ri
     assert.equal(recLed(), 0);
     assert.doesNotMatch(top(), /STEP \d/);
     assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /\brec 1\b|cin /, "not recording");
-    cc(49, 127); cc(86, 127); cc(86, 0); cc(49, 0); sync();     /* again, then Back: off */
+    cc(86, 127); cc(85, 127); cc(85, 0); cc(86, 0); sync();     /* again, then Back: off */
     cc(51, 127); cc(51, 0); sync();
     assert.equal(recLed(), 0);
     assert.doesNotMatch(top(), /STEP \d/);
@@ -2566,7 +2575,7 @@ test("Drum mode: Output MOVE + Device MOVE DRM; drum pads select a lane, Mute + 
     click(); jog(-3); click(); sync();
     assert.match(since(at), /dln 15 5 41 100 2 100 0 -3 /, "drum 6 three 24ths early: " + since(at));
     jog(1); click(); jog(1); click(); sync();            /* Role: TOM -> CYMBAL */
-    assert.match(since(at), /dln 15 5 41 100 2 100 0 -3 0 0 0 0 0 0 0 5(;|$)/);
+    assert.match(since(at), /dln 15 5 41 100 2 100 0 -3 0 0 0( 0){8} 5(;|$)/);
     at = sent.params.length;
     jog(1); click(); jog(1); click(); sync();            /* Choke: A */
     assert.match(since(at), /dck 15 5 1/, "drum 6 in choke group A: " + since(at));
@@ -2583,7 +2592,7 @@ test("Drum mode: Output MOVE + Device MOVE DRM; drum pads select a lane, Mute + 
     at = sent.params.length;
     pad(10); cc(63, 127); cc(63, 0); sync();
     assert.match(since(at), /dh 15 6 3 1 \d+ \d+ 0 /, "a step later: " + since(at));
-    assert.match(since(at), /dh 15 6 2 0 /);
+    assert.match(since(at), /dlh 15 6 8 0 0 0 0 0 0 0/, "only step 4 left on: " + since(at));
     at = sent.params.length;
     turn(3, 1, 4); pad(10, false); sync();
     assert.match(since(at), /dh 15 6 3 1 \d+ \d+ [1-9] /, "nudged by knob 4: " + since(at));
@@ -2904,7 +2913,7 @@ test("Euclid: a Key / Scale change resends its voices, snapped into the new scal
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
 });
 
-test("Track Type (first row of Track settings): MEL steps move into a new scale; DRUM steps never do, and get ROLE / HUM", () => {
+test("Track Type (first row of Track settings): MEL steps move into a new scale; DRUM on USB = a drum track, its notes become drums (each pitch a lane on that note), never moved by the scale; MEL brings the notes back", () => {
     sync(40);
     const stps = (from) => sent.params.slice(from).map(([, v]) => v).join(";").split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => /^stp /.test(c));
     const scaleNext = (d) => {                                /* Keys & Scales: Scale one along */
@@ -2922,15 +2931,24 @@ test("Track Type (first row of Track settings): MEL steps move into a new scale;
         cc(3, 127); cc(3, 0); cc(14, v ? 1 : 127); cc(3, 127); cc(3, 0); cc(51, 127); cc(51, 0); sync();
     };
     at = sent.params.length;
-    typeRow(1);
-    const out = sent.params.slice(at).map(([, v]) => v).join(";");
-    assert.match(out, /trole \d+ 3/, "its ROLE (PERC)");
-    const t = Number(out.match(/trole (\d+)/)[1]);
+    const before = stps(0).filter((c) => c.startsWith("stp 9 ")).length;
+    typeRow(1); sync(80);                                     /* (the whole kit: let it drain) */
+    let out = sent.params.slice(at).map(([, v]) => v).join(";");
+    assert.match(out, /drum 9 1 /, "Drum mode on: " + out.slice(0, 200));
+    const lane0 = out.match(/dln 9 0 (\d+) /);
+    assert.ok(lane0 && Number(lane0[1]) !== 36, "drum 1 plays the track's own (lowest) note, not 36: " + (lane0 && lane0[0]));
+    assert.match(out, /dh 9 0 \d+ 1 /, "its steps are drum 1's hits");
+    assert.match(out, /pmap 0 \d+/, "the pads: the drums' notes");
+    assert.ok(out.includes("pmap 0 " + lane0[1] + " "), "pad 1 = drum 1's note");
     at = sent.params.length;
     scaleNext(1);
-    assert.ok(!stps(at).some((c) => c.startsWith("stp " + t + " ")), "a DRUM track's steps stay put");
+    assert.ok(!stps(at).some((c) => c.startsWith("stp 9 ")), "a drum track's steps stay put");
     scaleNext(127);
+    at = sent.params.length;
     typeRow(0);
+    out = sent.params.slice(at).map(([, v]) => v).join(";");
+    assert.match(out, /drum 9 0/, "MEL: Drum mode off");
+    assert.ok(stps(at).filter((c) => c.startsWith("stp 9 ")).length > 0 && before > 0, "its notes are back");
 });
 
 test("Session view, stopped: a Move kit track's pad previews its first drum (it threw, closing seque)", () => {
@@ -2999,7 +3017,7 @@ test("several steps held: knobs and arrows edit them all (Move); a later empty s
     assert.ok(sent.printed.includes("MOVED -1"), "the notes now, MOVED -1 under them: " + sent.printed.join("|"));   /* (TUNE: 2 detents a step) */
     step(5, false); step(0, false); sync();
     const at2 = cmds().split(";").length;
-    step(0); step(8); step(8, false); step(0, false); sync();                     /* a later empty step: the length */
+    step(0); wait(200); step(8); step(8, false); step(0, false); sync();          /* a later empty step: the length */
     assert.ok(last(0, at2), "step 1's length set");
     assert.equal(last(8, at2), undefined, "step 9 not touched");
 });
@@ -3040,4 +3058,158 @@ test("double-tapped Shift is Move's (its Shift lock): seque's knobs don't change
     cc(71, 1); sync();                                   /* knob 1: not a CC */
     assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /(^|;|\|)ccc? \d+ \d+/);
     cc(71, 127); sync();
+});
+
+test("USB drum track: Type KIT on an empty track lays out its device's drum map (named on screen); Shift + a drum pad > Note changes what it plays; Up / Down octaves; Type DRUM = one sound, chromatic from C3 (60), named by pitch; MEL back", () => {
+    sync(40);
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => { cc(3, 127); cc(3, 0); };
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); sync(); };
+    const since = (at) => sent.params.slice(at).map(([, v]) => v).join(";");
+    cc(50, 127); cc(50, 0); pad(5); pad(5, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 14 (empty), back */
+    settings(); jog(3); click(); jog(-9); jog(2); click(); settings(); sync();          /* Device: SYNTH B (has drums) */
+    let at = sent.params.length;
+    settings(); jog(-20); click(); jog(2); click(); settings(); sync(80);               /* Type: KIT */
+    let out = since(at);
+    const t = Number((out.match(/drum (\d+) 1 /) || [])[1]);
+    assert.ok(t >= 0, "Drum mode on: " + out.slice(0, 160));
+    assert.match(out, new RegExp("dln " + t + " 0 35 "), "drum 1 = the map's KICK (35)");
+    assert.match(out, new RegExp("dln " + t + " 1 40 "), "drum 2 = SNARE (40)");
+    assert.match(out, new RegExp("dln " + t + " 2 38 "), "drum 3: its own (38)");
+    assert.match(out, /pmap 0 35 40 38 39 /, "the pads play them");
+    wait(1600); sent.printed.length = 0; needsRedraw(); cc(49, 0); wait(50); ticks(5);
+    assert.ok(sent.printed.includes("KICK"), "named: " + sent.printed.join("|"));
+    at = sent.params.length;
+    cc(49, 127); pad(1); pad(1, false); cc(49, 0); sync();      /* Shift + drum 2: its settings, Note first */
+    click(); jog(-3); click(); cc(51, 127); cc(51, 0); sync();
+    out = since(at);
+    assert.match(out, new RegExp("dln " + t + " 1 37 "), "drum 2 now plays 37: " + out);
+    assert.match(out, /pmap 0 35 37 38 /);
+    at = sent.params.length;
+    cc(55, 127); cc(55, 0); sync(40);                    /* Up: every drum an octave up */
+    out = since(at);
+    assert.match(out, new RegExp("dln " + t + " 0 47 "), "drum 1: 35 -> 47");
+    assert.match(out, /pmap 0 47 49 50 51 /);
+    at = sent.params.length;
+    cc(54, 127); cc(54, 0); cc(54, 127); cc(54, 0); cc(54, 127); cc(54, 0); cc(54, 127); cc(54, 0); sync(80);   /* Down x4: 35 -> -13: stops at the lowest */
+    out = since(at);
+    assert.match(out, new RegExp("dln " + t + " 0 11 "), "down to 11, not below 0");
+    assert.doesNotMatch(out, new RegExp("dln " + t + " 0 -1 "));
+    cc(55, 127); cc(55, 0); cc(55, 127); cc(55, 0); sync(80);   /* back to 35 */
+    at = sent.params.length;
+    settings(); jog(-20); click(); jog(-1); click(); settings(); sync(80);              /* Type: DRUM (one sound) */
+    out = since(at);
+    assert.match(out, new RegExp("dln " + t + " 0 60 "), "no hits: chromatic from 60");
+    assert.match(out, new RegExp("dln " + t + " 15 75 "));
+    assert.match(out, /pmap 0 60 61 62 63 /);
+    assert.match(out, new RegExp("dln " + t + " 0 60( \\d+)+ 3(;|$)"), "every drum the track's ROLE (PERC)");
+    wait(1600); sent.printed.length = 0; needsRedraw(); cc(49, 0); wait(50); ticks(5);
+    assert.ok(sent.printed.includes("C#3"), "named by pitch (drum 2, selected): " + sent.printed.join("|"));
+    at = sent.params.length;
+    settings(); jog(-20); click(); jog(-1); click(); settings(); sync(40);              /* Type: MEL */
+    assert.match(since(at), new RegExp("drum " + t + " 0"));
+    settings(); jog(3); click(); jog(-9); click(); settings(); sync();                 /* Device back to GENERIC */
+});
+
+test("Session view: the selected track muted blinks (its pad light grey / off) and so does the Mute button", () => {
+    const padLed = (i) => { const m = sent.internal.filter((p) => p[1] === 0x90 && p[2] === 68 + i).pop(); return m && m[3]; };
+    const muteLed = () => { const m = sent.internal.filter((p) => p[1] === 0xB0 && p[2] === 88).pop(); return m && m[3]; };
+    sync(40);
+    cc(50, 127); cc(50, 0); pad(2); pad(2, false); sync();   /* Session: track 3 selected */
+    cc(88, 127); pad(2); pad(2, false); cc(88, 0); sync();   /* Mute + its pad */
+    const seen = new Set(), mute = new Set();
+    for (let k = 0; k < 6; k++) { wait(180); ticks(3); seen.add(padLed(2)); mute.add(muteLed()); }
+    assert.ok(seen.has(118) && seen.has(0), "blinks: " + [...seen]);
+    assert.ok(mute.size === 2, "Mute button blinks: " + [...mute]);
+    cc(88, 127); pad(2); pad(2, false); cc(88, 0); sync();   /* unmuted: steady */
+    wait(180); ticks(3); const a = padLed(2); wait(180); ticks(3);
+    assert.equal(padLed(2), a);
+    assert.notEqual(a, 0);
+    cc(50, 127); cc(50, 0); sync();
+});
+
+test("Capture on a latched Arp: the latched notes arpeggiated across the whole loop become the Notes sequence", () => {
+    sync(40);
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
+    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();     /* Arp */
+    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();     /* latch */
+    pad(0); pad(2); pad(0, false); pad(2, false); sync();      /* a two-note chord, latched */
+    const at = sent.params.length;
+    cc(52, 127); cc(52, 0); sync(80);                    /* Capture */
+    const out = sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
+    const t = Number((out.match(/arp (\d+) 0 /) || [])[1]);
+    assert.ok(t >= 0, "to Notes");
+    const filled = new Set([...out.matchAll(new RegExp("stp " + t + " (\\d+) \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+", "g"))].map((m) => Number(m[1])));
+    assert.equal(filled.size, 16, "every step of the 16-step loop: " + [...filled]);
+    cc(56, 127); cc(56, 0); sync();                      /* undo */
+    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
+});
+
+test("steps pressed together each toggle (on, then off again); held first then a later empty step = the held step's length, as before", () => {
+    const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
+    sync(40);
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
+    pad(0); pad(0, false);                               /* the chord a tap enters */
+    let at = sent.params.length;
+    step(0); step(1); step(2); step(1, false); step(0, false); step(2, false); sync();
+    let out = since(at);
+    const t = Number((out.match(/stp (\d+) 0 /) || [])[1]);
+    assert.ok(t >= 0, "step 1 on: " + out);
+    for (const s of [1, 2]) assert.match(out, new RegExp("stp " + t + " " + s + " \\d+ [^;]* \\d+(;|$)"), "step " + (s + 1) + " on too: " + out);
+    at = sent.params.length;
+    step(1); step(2); step(2, false); step(1, false); sync();   /* together again: off */
+    out = since(at);
+    for (const s of [1, 2]) assert.match(out, new RegExp("stp " + t + " " + s + " \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+ -?\\d+ \\d+ \\d+(;|$)"), "step " + (s + 1) + " off: " + out);
+    at = sent.params.length;
+    step(0); wait(300); step(3); step(3, false); step(0, false); sync();   /* hold step 1, then step 4: its length */
+    out = since(at);
+    assert.doesNotMatch(out, new RegExp("stp " + t + " 3 \\d+ [^;]* \\d+ \\d+ \\d+ \\d+(;|$)"), "step 4 stays empty");
+    assert.match(out, new RegExp("stp " + t + " 0 \\d+ (\\d+) "));
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
+});
+
+test("pass capture (Shift + Record): the last pass heard becomes plain Notes steps, its CC knob moves the knob's lane; nothing live left; one undo; Delete + touch clears the lane", () => {
+    const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
+    const status = (psn) => { dspStatus = `ver=91,ack=${lastSeq()},play=1,pos=0,pul=0,bpm=1200,cin=0,rn=0,psn=${psn}`; ticks(12); };
+    sync(40);
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
+    status(0);
+    let at = sent.params.length;
+    cc(49, 127); cc(86, 127); cc(86, 0); cc(49, 0); status(0);   /* Shift + Record */
+    const t = Number((since(at).match(/psnap (\d+)/) || [])[1]);
+    assert.ok(t >= 0, "asks for the pass: " + since(at));
+    dspPass = `id=1,t=${t},ok=1,pl=2304,pps=6,n=3,c=1,f=0,d=0_144_62_100.0_144_65_100.${3 * 144 + 36}_72_69_90.144_73_-1_20,k=4`;
+    at = sent.params.length;
+    status(1); sync(80);
+    let out = since(at);
+    assert.match(out, new RegExp("stp " + t + " 0 [^;]* 62 65(;|$)"), "a chord on step 1: " + out);
+    assert.match(out, new RegExp("stp " + t + " 3 90 1 6 [^;]*69(;|$)"), "step 4, its nudge");
+    assert.match(out, new RegExp("mot " + t + " 2 0 -32768 20 "), "CC 73 (knob 3): 20 on step 2");
+    at = sent.params.length;
+    cc(56, 127); cc(56, 0); sync(80);                    /* undo */
+    out = since(at);
+    assert.match(out, new RegExp("mclr " + t + " -1"), "the lane gone: " + out);
+    assert.doesNotMatch(out, new RegExp("stp " + t + " 0 [^;]* 62 65(;|$)"));
+    cc(49, 127); cc(56, 127); cc(56, 0); cc(49, 0); sync(80);   /* redo (Shift + Undo) */
+    cc(40, 127); cc(40, 0); cc(118, 127); cc(118, 0); sync(40);   /* Performance, CC mode (Sample): Delete + touch knob 3 */
+    at = sent.params.length;
+    cc(119, 127); midi(0x90, 2, 127); midi(0x80, 2, 0); cc(119, 0); sync();
+    assert.match(since(at), new RegExp("mclr " + t + " 2"), "lane cleared: " + since(at));
+    cc(118, 127); cc(118, 0); cc(40, 127); cc(40, 0); sync();
+    dspPass = "";
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
+});
+
+test("screen reader: where you are, the knob turned (name, value with units), a toast, said as they change", () => {
+    sync(40);
+    const spoken = globalThis.__spoken || [];
+    let at = spoken.length;
+    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); wait(200); sync();   /* Arp */
+    let said = spoken.slice(at).join(" | ");
+    assert.match(said, /Track \d+, arp/, "the mode: " + said);
+    at = spoken.length;
+    midi(0x90, 3, 127); cc(74, 1); wait(200); ticks(3); midi(0x80, 3, 0); wait(200); sync();   /* knob 4 touched and turned */
+    said = spoken.slice(at).join(" | ");
+    assert.match(said, /\w+, [^|]*(sixteenth|eighth|quarter|half|bar|\d)/i, "the knob and its value: " + said);
+    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); wait(200); sync();   /* Notes again */
 });

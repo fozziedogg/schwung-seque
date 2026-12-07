@@ -43,7 +43,7 @@ Main commands: `stp` (one step: values, arp overrides, notes), `loop`, `spd`, `d
 
 ## Model and saving
 
-- 16 tracks × 64 steps (4 pages of 16). Per step: notes (≤ 8), velocity, length, nudge, condition, probability, ratchets, ratchet velocity, arp pattern / octaves, lock (hand-edited on a generated track). Per track: mode, loop, rate, direction, output, transpose, arp / Euclid / Gen settings…
+- 16 tracks × 128 steps (8 pages of 16). Per step: notes (≤ 8), velocity, length, nudge, condition, probability, ratchets, ratchet velocity, arp pattern / octaves, lock (hand-edited on a generated track). Per track: mode, loop, rate, direction, output, transpose, arp / Euclid / Gen settings…
 - Modes: Notes / Chords (one sequence, two pad layouts), Arp (the DSP arpeggiates each step's chord), **Euclid** (a two-voice rhythm generator in the DSP, `euclid.c`: each voice hits / steps / rotation / rate / note / velocity / length / muted hits, a shared boolean where both hit; no steps), **Gen** (a live melody line: the UI works it out from the seed, `generate.mjs`, and sends it with `gen`; the DSP loops it at its own rate; no steps). **Each of the four has its own sequence per track** (`seqsets.mjs`): the track's live arrays are the playing one's, the others wait in `tr.sets`; undo snapshots say which sequence they belong to. Mode buttons: 1 Notes (again: Chords), 2 Arp (again: latch), 3 Euclid (again: Gen), 4 Performance.
 - **Pattern slots:** 8 per track (`patterns.mjs`); the playing one is `tracks[t]`, the others wait in `pats[t].slots` with their own undo history. A switch restarts the tracks' loops from the switch pulse (`origin`, mirrored in the UI for playheads).
 - **Undo:** a snapshot per gesture (`history.mjs`), including the loop.

@@ -135,3 +135,44 @@ test("Arp SHIZ: Capture writes the runs as the engine plays them (accents, rests
     const got = []; for (let r = 0; r < 12; r++) { const o = arpShiz(85, 123456789, 3, 8, r, 96); got.push(`${o.vel},${o.skip},${o.hits},${o.oct}`); }
     assert.deepEqual(got, ["28,0,2,0","81,1,1,0","75,1,1,0","84,0,1,0","26,0,1,0","85,0,2,0","78,0,2,0","78,0,2,0","75,0,1,0","26,0,1,0","27,0,2,0","81,0,1,0"]);
 });
+
+import { arpLatchEvents } from "../src/lib/commit.mjs";
+test("a latched arp captured over the whole loop: the pads' notes arpeggiated from its start, TUNE in", () => {
+    const tr = createTracks()[0];
+    tr.length = 32;                                      /* 2 pages */
+    const ev = arpLatchEvents(tr, [60, 64, 67], 90, 0, 0, 0, 32 * 6);
+    const { steps, length } = eventsToSteps(ev, 6);
+    assert.equal(length, 32);
+    assert.equal(steps.size, 32, "a note on every step of both pages, not one round");
+    assert.deepEqual([0, 1, 2, 3, 31].map((k) => steps.get(k).notes[0]), [60, 64, 67, 60, 64]);
+    assert.equal(steps.get(0).vel, 90);
+    const up = eventsToSteps(arpLatchEvents(tr, [60, 64, 67], 90, 1, 0, 0, 32 * 6), 6).steps;
+    assert.equal(up.get(0).notes[0], 62, "TUNE +1 scale step: C -> D");
+});
+
+import { passToSteps, passToCcLanes } from "../src/lib/commit.mjs";
+test("pass capture: logged notes onto their nearest steps with the nudge; a note again on its step = a ratchet; INF kept; early notes of step 1", () => {
+    const pps = 6, su = pps * 24;
+    const st = passToSteps([
+        { u: 0, len: 144, note: 60, vel: 100 },
+        { u: 0, len: 144, note: 64, vel: 90 },            /* a chord */
+        { u: su + 36, len: 72, note: 62, vel: 80 },       /* step 2, a quarter step late */
+        { u: 3 * su, len: 36, note: 67, vel: 100 }, { u: 3 * su, len: 36, note: 67, vel: 90 },   /* a ratchet (logged at its first hit's place) */
+        { u: 5 * su, len: -1, note: 48, vel: 70 },        /* INF */
+        { u: -12, len: 72, note: 55, vel: 60 },           /* the next pass's step 1, a little early */
+    ], pps, 16);
+    assert.deepEqual(st.get(0).notes, [55, 60, 64]);
+    assert.equal(st.get(0).vel, 60, "the first heard");
+    assert.equal(st.get(1).nud, 6);
+    assert.equal(st.get(1).len, 1, "72 = 3 pulses = a 32nd");
+    assert.equal(st.get(3).rat, 2);
+    assert.equal(st.get(5).len, 255);
+    assert.equal(st.size, 4);
+});
+test("pass capture: CCs onto the knobs that send them, the last value a step", () => {
+    const lanes = passToCcLanes([{ u: 0, num: 74, ch: -1, val: 10 }, { u: 144, num: 74, ch: -1, val: 20 }, { u: 150, num: 99, ch: -1, val: 5 }, { u: 288, num: 71, ch: 2, val: 7 }],
+        [{ num: 71, ch: 2 }, { num: 74, ch: -1 }], 6, 16);
+    assert.deepEqual(Object.keys(lanes).sort(), ["cc0", "cc1"]);
+    assert.equal(lanes.cc1[0], 10); assert.equal(lanes.cc1[1], 20);
+    assert.equal(lanes.cc0[2], 7);
+});

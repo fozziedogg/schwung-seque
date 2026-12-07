@@ -6,13 +6,18 @@ Move's USB-A port) and Move's own four tracks, with sample-accurate timing from 
 
 - **Seven track modes:** Notes, Chords, Arp, Euclid (two voices and a boolean), Gen (a generated
   line), GEARS (two 4-step sequencers driven by four clock dividers) and Drum (Move drum kits,
-  lane by lane, with Euclidean lanes, accents, rolls and HUM).
+  lane by lane, with Euclidean lanes, accents, rolls and HUM; or any USB drum machine, each pad a
+  note of its own).
 - **Per step:** velocity, length, nudge, probability, conditions, ratchets, chords.
 - **Live:** a Performance page per track (FOLLOW a chord track, EVOL, SHIZ, an LFO, beat repeat,
   a transpose keyboard) and a Session view with song-wide EVOL+ / SHIZ+ / HUM+ and STUTTER.
 - **Patterns, projects, grooves:** 8 patterns per track, 64 projects, SWING or a groove on every
   mode, recording, Capture, undo.
+- **Pass capture (Shift + Record):** the last loop pass exactly as heard (transposes, FOLLOW / HARM,
+  HUM, EVOL / SHIZ, the LFO, probability rolls, CC knob moves) becomes a plain Notes sequence.
 - **CC knobs:** 8 knobs per track for your gear, named by its device profile, plus an LFO per track.
+- **Screen reader:** with Schwung's screen reader on, the Move says where you are (track, mode,
+  view), each knob's name and value with its units, the menus, and every message on screen.
 
 Every control is in [CONTROLS.md](CONTROLS.md); how it's built is in
 [ARCHITECTURE.md](ARCHITECTURE.md). On the Move, Global Settings > System > Help > Seque has a
@@ -46,7 +51,12 @@ seque comes with one device profile, **GENERIC** (plain CC numbers). Add your ow
         ["ATK",  "ATTACK",    73],
         ["MAC1", "MACRO 1",   46, 15]
       ],
-      "knobs": ["CUT", "RES", "ATK", "MAC1"]
+      "knobs": ["CUT", "RES", "ATK", "MAC1"],
+      "drums": [
+        ["BD", "KICK",  36],
+        ["SD", "SNARE", 38],
+        ["CH", "HAT",   42]
+      ]
     }
   ]
 }
@@ -57,6 +67,8 @@ seque comes with one device profile, **GENERIC** (plain CC numbers). Add your ow
   makes that parameter always go out on that channel, for things like global macros; without
   one it goes on the track's channel.
 - `knobs`: the up to 8 parameters a track's CC knobs start on (the rest follow in list order).
+- `drums` (optional, for drum machines): up to 16 `[short, name, note]`. A USB track set to
+  Type DRUM on this device gets its 16 pads laid out in this order, named on screen.
 - Optional `"id"`: what projects remember (default: the name in lower case). Keep it the same if
   you rename a device.
 - Up to 32 devices and 128 parameters each. Entries that don't make sense are skipped.

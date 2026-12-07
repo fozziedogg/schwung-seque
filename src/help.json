@@ -12,7 +12,7 @@
         "Modes per track:",
         " Notes, Chords, Arp,",
         " Euclid, Gen, GEARS,",
-        " Drum (Move kits).",
+        " Drum.",
         "",
         "8 patterns a track,",
         "64 projects."
@@ -66,7 +66,15 @@
         " = its volume.",
         "Shift + Sample:",
         " Move's own knobs;",
-        " Sample comes back."
+        " Sample comes back.",
+        "Shift + Record:",
+        " the last pass as",
+        " heard: plain notes",
+        " + CC knob moves.",
+        "Delete + touch:",
+        " clears a CC lane.",
+        "Record + Play:",
+        " step entry."
       ]
     },
     {
@@ -90,7 +98,14 @@
         " Device names the",
         " CC knobs.",
         "",
-        "Add your own in",
+        "Type DRUM on USB:",
+        " 16 drum pads, each",
+        " its own note",
+        " (Shift + pad >",
+        " Note).",
+        "",
+        "Add your own gear",
+        "(and drum maps) in",
         "devices.json beside",
         "the projects:",
         "/data/UserData/",

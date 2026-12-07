@@ -25,7 +25,7 @@
 #include "pads.h"
 #include "recev.h"
 
-#define SEQUE_DSP_VERSION 87
+#define SEQUE_DSP_VERSION 91
 #define REC_RING 16
 #define CAP_MAX 512       /* notes the Capture buffer remembers */
 #define CAPQ_MAX 512
@@ -131,12 +131,16 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
         mo_note_on(&s->out, a[0], a[1], a[2]);
     } else if (strcmp(op, "cc") == 0 && n == 3) {
         /* cc <channel> <number> <value>: in order with the notes (for Performance mode) */
-        if (a[0] >= 0 && a[0] <= 15 && a[1] >= 0 && a[1] <= 127 && a[2] >= 0 && a[2] <= 127)
+        if (a[0] >= 0 && a[0] <= 15 && a[1] >= 0 && a[1] <= 127 && a[2] >= 0 && a[2] <= 127) {
             mo_cc(&s->out, a[0], a[1], a[2]);
+            eng_pass_cc(&s->eng, a[0], a[1], -1, a[2]);   /* (pass capture) */
+        }
     } else if (strcmp(op, "ccc") == 0 && n == 4) {
         /* ccc <track> <wire channel> <number> <value>: a CC on a fixed channel, routed like the track */
-        if (a[0] >= 0 && a[0] <= 15 && a[1] >= 0 && a[1] <= 15 && a[2] >= 0 && a[2] <= 127 && a[3] >= 0 && a[3] <= 127)
+        if (a[0] >= 0 && a[0] <= 15 && a[1] >= 0 && a[1] <= 15 && a[2] >= 0 && a[2] <= 127 && a[3] >= 0 && a[3] <= 127) {
             mo_cc_on(&s->out, a[0], a[1], a[2], a[3]);
+            eng_pass_cc(&s->eng, a[0], a[2], a[1], a[3]);
+        }
     } else if (strcmp(op, "noff") == 0 && n == 2) {
         mo_note_off(&s->out, a[0], a[1]);
     } else if (strcmp(op, "panic") == 0 && n == 0) {
@@ -213,10 +217,12 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     } else if (strcmp(op, "hum") == 0 && n == 2) {
         /* hum <track> <0..16>: Drum HUM */
         eng_set_hum(&s->eng, a[0], a[1]);
-    } else if (strcmp(op, "dln") == 0 && n == 16) {
-        /* dln <track> <lane> <note> <vel> <len32> <prob> <mute> <shift> <euclid steps (0 = hand)> <hits> <rot> <accents: 4 x 16 bits> <HUM role> */
-        eng_set_drum_lane(&s->eng, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], mask64(a + 11));
-        eng_set_drum_role(&s->eng, a[0], a[1], a[15]);
+    } else if (strcmp(op, "dln") == 0 && n == 12 + ENG_MAX_STEPS / 16) {
+        /* dln <track> <lane> <note> <vel> <len32> <prob> <mute> <shift> <euclid steps (0 = hand)> <hits> <rot> <accents: 8 x 16 bits> <HUM role> */
+        uint64_t acc[ENG_MAX_STEPS / 64];
+        for (int w = 0; w < ENG_MAX_STEPS / 64; w++) acc[w] = mask64(a + 11 + 4 * w);
+        eng_set_drum_lane(&s->eng, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], acc);
+        eng_set_drum_role(&s->eng, a[0], a[1], a[11 + ENG_MAX_STEPS / 16]);
     } else if (strcmp(op, "fol") == 0 && n == 4) {
         /* fol <track> <on> <harm: scale steps> <mode: 0 shift, 1 voice>: FOLLOW the chord source */
         eng_set_follow(&s->eng, a[0], a[1], a[2], a[3]);
@@ -238,6 +244,26 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     } else if (strcmp(op, "dev") == 0 && n >= 3) {
         /* dev <track> <lane> <offset> <vel per step...>: Euclid hits' own velocities (0 = the lane's) */
         eng_set_drum_evel(&s->eng, a[0], a[1], a[2], a + 3, n - 3);
+    } else if (strcmp(op, "dlh") == 0 && n == 2 + ENG_MAX_STEPS / 16) {
+        /* dlh <track> <lane> <hits on: 8 x 16 bits>: the rest of the lane off */
+        uint64_t on[ENG_MAX_STEPS / 64];
+        for (int w = 0; w < ENG_MAX_STEPS / 64; w++) on[w] = mask64(a + 2 + 4 * w);
+        eng_set_drum_lane_hits(&s->eng, a[0], a[1], on);
+    } else if (strcmp(op, "mot") == 0 && n >= 4) {
+        /* mot <track> <lane> <from step> <value per step...>: motion values (-32768 = none) */
+        eng_set_motion(&s->eng, a[0], a[1], a[2], a + 3, n - 3);
+    } else if (strcmp(op, "mclr") == 0 && n == 2) {
+        /* mclr <track> <lane, -1 = all>: motion cleared */
+        eng_clear_motion(&s->eng, a[0], a[1]);
+    } else if (strcmp(op, "mcc") == 0 && n == 5) {
+        /* mcc <track> <knob 0-7> <cc> <channel, -1 = the track's> <its own value>: what a CC knob's motion sends */
+        eng_set_motion_cc(&s->eng, a[0], a[1], a[2], a[3], a[4]);
+    } else if (strcmp(op, "psnap") == 0 && n == 1) {
+        /* psnap <track>: its last whole pass, for the UI to read (get_param "pass:<from>"); none yet: the next */
+        eng_pass_snap(&s->eng, a[0]);
+    } else if (strcmp(op, "mhold") == 0 && n == 2) {
+        /* mhold <track> <lanes, bits>: lanes the hand has now (their motion waits) */
+        eng_motion_hold(&s->eng, a[0], a[1]);
     } else if (strcmp(op, "dclr") == 0 && n == 1) {
         eng_drum_clear(&s->eng, a[0]);
     } else if (strcmp(op, "dprev") == 0 && n == 3) {
@@ -505,7 +531,7 @@ static void capture(seque_t *s) {
                 nudge = nudge < -12 ? -12 : (nudge > 12 ? 12 : nudge);
                 step = tr->start + (int)(k - kbase);
             }
-            if (step >= ENG_MAX_STEPS) break;                 /* past 4 pages */
+            if (step >= ENG_MAX_STEPS) break;                 /* past the last page */
             if (!joins && last_p != ENG_STOPPED && step == last_step && c->p0 - last_p < pps) joins = 1;
             last_p = c->p0; last_step = step; last_nudge = nudge;
             const double held = (c->c1 < 0 ? cnow : c->c1) - c->c0;
@@ -541,7 +567,7 @@ static void capture(seque_t *s) {
         }
         if (!joins && last_c != ENG_STOPPED && k == last_k && c->c0 - last_c < pps) joins = 1;
         last_c = c->c0; last_k = k; last_nudge = nudge;
-        if (tr->start + k >= ENG_MAX_STEPS) break;      /* past 4 pages */
+        if (tr->start + k >= ENG_MAX_STEPS) break;      /* past the last page */
         const double held = (c->c1 < 0 ? cnow : c->c1) - c->c0;
         cap_emit(s, ch, tr->start + k, nudge, (int)lround(held / ENG_PULSES_32ND), c->note, c->vel, 1, joins);
     }
@@ -760,7 +786,7 @@ static int get_param(void *inst, const char *key, char *buf, int buf_len) {
             "pads=%u,ext=%u,clk=%u,rt=%u,bad=%u,padch=%d,pon=%u,poff=%u,non=%u,noff=%u,"
             "play=%d,src=%d,bpm=%d,pos=%d,clko=%d,gates=%d,gov=%u,mutes=%u,pul=%d,trig=%u,"
             "mvok=%d,mvs=%u,mvo=%u,snd0=%u,snd1=%u,snd2=%u,snd3=%u,unk=%u,cin=%d,clk2=%u,rn=%u,cps=%u,cpn=%u,"
-            "psi=%d,psp=%d,psq=%d,lpad=%d,lfo=%s,drf=%s",
+            "psi=%d,psp=%d,psq=%d,lpad=%d,psn=%d,lfo=%s,drf=%s",
             SEQUE_DSP_VERSION, s->ack, s->pong, s->blocks,
             mo_open_count(&s->out), mo_pending(&s->out), s->out.overflows, s->out.sent,
             s->pads_seen, s->ext_seen, s->clock_seen, s->rt_last, s->bad_batches, s->pads.ch,
@@ -771,7 +797,24 @@ static int get_param(void *inst, const char *key, char *buf, int buf_len) {
             s->eng.playing ? s->eng.pulse : -1, trig,
             s->out.move_send ? 1 : 0, s->out.move_sent, s->out.move_overflows,
             snd[0], snd[1], snd[2], snd[3], s->unknown_cmds, eng_counting(&s->eng), s->clicks, s->rec_count, s->cap_seq, s->cap_last,
-            s->eng.sw_done_id, s->eng.sw_done_pulse, s->eng.sw_at >= 0 ? s->eng.sw_id : 0, s->last_pad, lfo, drf);
+            s->eng.sw_done_id, s->eng.sw_done_pulse, s->eng.sw_at >= 0 ? s->eng.sw_id : 0, s->last_pad, (int)s->eng.snap.id, lfo, drf);
+    }
+    if (strncmp(key, "pass:", 5) == 0) {
+        /* pass:<from>: the snapshot (psnap), items from `from` on, as many as fit:
+         * notes first (u_len_note_vel), then CCs (u_num_ch_val), joined by "." */
+        const int from = atoi(key + 5);
+        const eng_pass_t *p = &s->eng.snap.p;
+        int w = snprintf(buf, (size_t)buf_len, "id=%d,t=%d,ok=%d,pl=%d,pps=%d,n=%d,c=%d,f=%d,d=",
+                         (int)s->eng.snap.id, (int)s->eng.snap.track, (int)s->eng.snap.ok, (int)s->eng.snap.plen,
+                         (int)s->eng.snap.pps, (int)p->n, (int)p->ncc, from);
+        int k = from, first = 1;
+        for (; k < p->n + p->ncc && w > 0 && w < buf_len - 32; k++) {
+            if (k < p->n) w += snprintf(buf + w, (size_t)(buf_len - w), "%s%d_%d_%d_%d", first ? "" : ".", (int)p->note[k].u, (int)p->note[k].len, (int)p->note[k].note, (int)p->note[k].vel);
+            else { const eng_pass_cc_t *c = &p->cc[k - p->n]; w += snprintf(buf + w, (size_t)(buf_len - w), "%s%d_%d_%d_%d", first ? "" : ".", (int)c->u, (int)c->num, (int)c->ch, (int)c->val); }
+            first = 0;
+        }
+        if (w > 0 && w < buf_len - 12) w += snprintf(buf + w, (size_t)(buf_len - w), ",k=%d", k);
+        return w;
     }
     if (strcmp(key, "rec") == 0) {
         /* n = events made so far; aK / bK = event K % 16:

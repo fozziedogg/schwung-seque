@@ -21,10 +21,11 @@ if (!raw.length) { console.error('no devices: expected { "devices": [ ... ] }');
 for (const d of raw) {
     const v = validDevice(d);
     const label = d && d.name ? String(d.name) : "(no name)";
-    if (!v) { console.log("skip  " + label + ": needs a name and at least one usable parameter (not GENERIC)"); continue; }
+    if (!v) { console.log("skip  " + label + ": needs a name and at least one usable parameter or drum (not GENERIC)"); continue; }
     const given = Array.isArray(d.params) ? d.params.length : 0;
     console.log("ok    " + v.name + " (id " + v.id + "): " + v.params.length + " parameters" + (given > v.params.length ? ", " + (given - v.params.length) + " skipped (bad CC / channel, or a short name or CC + channel used twice)" : ""));
     console.log("      knobs: " + v.knobs.join(" "));
+    if (v.drums.length) console.log("      drums: " + v.drums.map((x) => x.short + " " + x.note).join(", "));
 }
 const n = deviceList(JSON.stringify(j)).length;
 console.log(n + " device(s) usable" + (raw.length > DEVICE_MAX ? " (" + DEVICE_MAX + " at most)" : ""));
