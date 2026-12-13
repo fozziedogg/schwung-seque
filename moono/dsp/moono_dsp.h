@@ -87,6 +87,7 @@ typedef struct {
     moono_drift_t drift[3];                   /* osc1, osc2, filter */
     float tol[4];                             /* ladder stage mismatch, -1..1 */
     float osc2_trim;                          /* fixed mistuning of osc2, -1..1 */
+    float note_rnd[3];                        /* Age: this note's own offsets (osc 1, osc 2, cutoff), -1..1 */
 
     /* oscillators (free-running, oversampled rate) */
     float ph1, ph2, inc1, inc2;

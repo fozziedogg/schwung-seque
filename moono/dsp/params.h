@@ -21,8 +21,10 @@
     X(DRIVE,      "drive",      "Drive",      0.0f, NULL) \
     X(GLIDE,      "glide",      "Glide",      0.00f, NULL) \
     /* oscillators */ \
-    X(OSC1_WAVE,  "osc1_wave",  "Osc1 Wave",  1.0f,  "Tri,Saw,Square,Pulse") \
-    X(OSC2_WAVE,  "osc2_wave",  "Osc2 Wave",  1.0f,  "Tri,Saw,Square,Pulse") \
+    /* (2026-12-13: Shark, the Minimoog's triangle-saw, and Narrow, a fixed thin pulse, added at the \
+     * end so saved sounds keep their waves) */ \
+    X(OSC1_WAVE,  "osc1_wave",  "Osc1 Wave",  1.0f,  "Tri,Saw,Square,Pulse,Shark,Narrow") \
+    X(OSC2_WAVE,  "osc2_wave",  "Osc2 Wave",  1.0f,  "Tri,Saw,Square,Pulse,Shark,Narrow") \
     /* Osc 2's pitch against Osc 1: 0..1 = -24..+24 semitones (0.5 = unison), cents included */ \
     X(OSC2_TUNE,  "osc2_tune",  "Osc2 Tune",  0.50f, NULL) \
     X(OSC1_LVL,   "osc1_lvl",   "Osc1 Lvl",   0.80f, NULL) \
@@ -111,7 +113,10 @@
     X(LFO_DEST,   "lfo_dest",   "LFO> Dest",  0.0f,  LFO_DEST_OPTS) \
     X(MOD_AMT,    "mod_amt",    "MOD> Amount", 0.5f, NULL) \
     X(MOD_DEST,   "mod_dest",   "MOD> Dest",  0.0f,  MOD_DEST_OPTS) \
-    X(MOD_SRC,    "mod_src",    "MOD Source", 0.0f,  "Wheel,Pressure,Both")
+    X(MOD_SRC,    "mod_src",    "MOD Source", 0.0f,  "Wheel,Pressure,Both") \
+    /* (2026-12-13) filter FM: Osc 2's wave moves the cutoff at audio rate, up to +-4 octaves at full \
+     * (amount squared); heard or not, as its level says. 0: none, as every older sound */ \
+    X(OSC2_FFM,   "osc2_ffm",   "Osc2>Filter", 0.0f, NULL)
 
 enum {
 #define X(id, key, name, def, opts) MP_##id,
@@ -134,6 +139,32 @@ static const moono_param_info_t MOONO_PARAM_INFO[MP_COUNT] = {
 };
 
 enum { FILTER_LINEAR, FILTER_PAIR, FILTER_STAGES };
+
+/* The waves in the knob's order (user 2026-12-13): Saw Square Pulse (Narrow) Tri Shark, each the
+ * engine's index above. Sounds, presets and step values keep the engine's index, so nothing saved
+ * moves; only the knob (and the CC) steps in this order. Narrow is Osc 2's only (Osc 1 has PW). */
+static const int MOONO_WAVE1_ORDER[] = { 1, 2, 3, 0, 4 };
+static const int MOONO_WAVE2_ORDER[] = { 1, 2, 3, 5, 0, 4 };
+#define MOONO_WAVE1_N 5
+#define MOONO_WAVE2_N 6
+/* a wave control's order (NULL if it isn't one), its length in *n */
+static inline const int *moono_wave_order(int id, int *n) {
+    if (id == MP_OSC1_WAVE) { *n = MOONO_WAVE1_N; return MOONO_WAVE1_ORDER; }
+    if (id == MP_OSC2_WAVE) { *n = MOONO_WAVE2_N; return MOONO_WAVE2_ORDER; }
+    return NULL;
+}
+/* the knob's position <-> the engine's index (a wave Osc 1 doesn't offer, Narrow: shown as Pulse) */
+static inline int moono_wave_to_engine(int id, int i) {
+    int n = 0; const int *o = moono_wave_order(id, &n);
+    if (!o) return i;
+    return o[i < 0 ? 0 : i >= n ? n - 1 : i];
+}
+static inline int moono_wave_to_panel(int id, int e) {
+    int n = 0; const int *o = moono_wave_order(id, &n);
+    if (!o) return e;
+    for (int i = 0; i < n; i++) if (o[i] == e) return i;
+    return 2;   /* (Pulse) */
+}
 enum { LFO_FREE, LFO_TRIG, LFO_HOLD, LFO_ONE, LFO_HALF };
 
 /* LFO Sync = Tempo: Rate 0..1 picks one of these, in beats per cycle (4 bars .. 1/32) */

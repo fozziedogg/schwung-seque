@@ -27,7 +27,10 @@ with 2× oversampling), on a fraction of Move's CPU.
 2. **Envelope curves.** RC-style attack (charging toward an overshoot target) and exponential
    decay/release. Much of a Moog's snap comes from here.
 3. **Free-running, drifting oscillators.** A Minimoog's VCOs never reset on a note. Slow random
-   pitch wander, small fixed mistuning.
+   pitch wander, small fixed mistuning. **Age** scales it all, linearly (2026-12-13, "more drastic";
+   was 5 cents / 4 cents / 0.04 oct at 10): at 10 each oscillator drifts up to ±20 cents, toward a new
+   target every 0.3-1 s (0.4-2 s at 0), Osc 2 sits up to 10 cents off, each note lands up to ±8 cents
+   and ±10 % cutoff off, and the cutoff wanders ±15 %. Ladder stage mismatch ±2.5 %.
 4. **Mixer drive** into the ladder's input pair.
 5. **Part tolerances.** Slightly mismatched ladder stages, slight waveform asymmetry.
 6. **Aliasing control.** PolyBLEP/PolyBLAMP oscillators and oversampling.
@@ -46,7 +49,13 @@ note stack ─► pitch (glide, bend, drift) ─► OSC1 ┐
   nothing is upsampled. A cascade of halfband FIR decimators returns to 44.1 kHz.
   OS = 2 is the default; 4 is a harness option to measure what it buys.
 - **Oscillators.** Phase accumulators. Saw and pulse use PolyBLEP; triangle uses PolyBLAMP.
-  Waves: triangle, saw, square, pulse (width set by PW). Osc 2 has an octave (-2..+2) and a
+  Waves: triangle, saw, square, pulse (width set by PW), shark (rises over 3/4 of the cycle, falls over
+  the last 1/4: the Minimoog's triangle-saw) and, Osc 2 only, narrow (a fixed 10% pulse; Osc 1 has PW).
+  The knob steps Saw Square Pulse (Narrow) Tri Shark; sounds store the engine's index (Tri 0, Saw 1,
+  Square 2, Pulse 3, Shark 4, Narrow 5), so nothing saved moved (params.h MOONO_WAVE*_ORDER).
+  **Filter FM** (Osc 2 > Filter, Shift + 1VOL, CC 55): Osc 2's wave, before its level, moves the
+  cutoff per oversampled sample by up to +-4 octaves (amount squared x 4); off in Lo. About +20 % CPU
+  while on, nothing while off. Osc 2 has an octave (-2..+2) and a
   detune (±50 cents). The sub is a square one octave below osc 1. Noise is white with a gentle
   low-pass, or pink (Shift + NOIS: Kellet's filter, 30 Hz high-pass, as loud as white); made at
   the base rate whatever the Quality.
@@ -142,3 +151,6 @@ free above 20 Hz (Trig Free / Trig) it runs per sample instead, on pitch (FM) an
 Pressure: channel pressure, or poly pressure from the sounding pad only; reset to 0 on each new note;
 smoothed 15 ms. module.json declares the `aftertouch` capability. Quality defaults to High (4x);
 a saved sound keeps the quality it was saved with.
+Filter (Settings) is a sound's: Grit = Stages, one pass (the default; cheaper than Pair: no Newton
+loop), Clean = Pair. Saved with the sound (`filter=1|2`); a sound saved before state version 6
+loads as Clean (as it was made), Linear as Clean. CC 54. Chosen by a level-matched blind test (2026-12-13): Grit on driven sounds, bass, leads.

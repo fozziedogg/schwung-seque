@@ -26,7 +26,7 @@ static const host_api_v1_t *g_host;   /* tempo and transport, for the LFO's Sync
 
 /* ---- the panel ---------------------------------------------------------------------------- */
 
-enum { K_DIAL, K_BIPOLAR, K_ENUM, K_QUALITY, K_READOUT, K_SEMIS };   /* K_SEMIS: -24..+24 semitones */
+enum { K_DIAL, K_BIPOLAR, K_ENUM, K_QUALITY, K_READOUT, K_SEMIS, K_FILTER };   /* K_FILTER: Clean (Pair) / Grit (Stages) */   /* K_SEMIS: -24..+24 semitones */
 
 typedef struct {
     const char *key;
@@ -55,6 +55,7 @@ static const panel_t PANEL[] = {
     { "noise_pink","Noise Color",  "Color",  K_ENUM,    MP_NOISE_PINK, "false" },
     { "osc_sync",  "Osc Sync",     "Sync",   K_ENUM,    MP_OSC_SYNC, "{\"kind\":\"switch\"}" },
     { "osc2_lo",   "Osc 2 Lo",     "Lo 2",   K_ENUM,    MP_OSC2_LO, "{\"kind\":\"switch\"}" },
+    { "osc2_ffm",  "Osc 2 > Filter", "2>Filt", K_DIAL,  MP_OSC2_FFM, NULL },
     { "bass_comp", "Bass Comp",    "BassC",  K_DIAL,    MP_BASS_COMP, NULL },
     { "level",     "Level",        "Level",  K_DIAL,    MP_LEVEL, "{\"kind\":\"fader\"}" },
     { "f_attack",  "Filter Attack",  "Attack",  K_DIAL, MP_F_ATTACK, "{\"group\":\"fenv\",\"role\":\"attack\"}" },
@@ -75,6 +76,7 @@ static const panel_t PANEL[] = {
     { "voice",     "Voice Mode",   "Voice",  K_ENUM,    MP_VOICE, NULL },
     { "age",       "Age",          "Age",    K_DIAL,    MP_AGE, NULL },
     { "quality",   "Quality",      "Qual",   K_QUALITY, MP_OVERSAMPLE, NULL },
+    { "filter",    "Filter",       "Filter", K_FILTER,  MP_FILTER, NULL },
     { "lfo_rate",  "LFO Rate",     "Rate",   K_DIAL,    MP_LFO_RATE, NULL },
     { "lfo_wave",  "LFO Wave",     "Wave",   K_ENUM,    MP_LFO_WAVE, "false" },
     { "lfo_sync",  "LFO Sync",     "Sync",   K_ENUM,    MP_LFO_SYNC, "{\"kind\":\"switch\"}" },
@@ -106,6 +108,9 @@ static const panel_t PANEL[] = {
 #define NPANEL ((int)(sizeof PANEL / sizeof PANEL[0]))
 
 static const char *const QUALITY_OPTS[] = { "Normal", "High" };   /* oversample 2x, 4x */
+/* the ladder: Clean = the input pair saturating (Pair), Grit = every stage (Stages, one pass).
+ * A blind test (user 2026-12-13): Grit on driven sounds, bass and leads; Clean on resonance, plucks, pads. */
+static const char *const FILTER_OPTS[] = { "Clean", "Grit" };
 
 /* (level key, page name, knobs 1-8) */
 typedef struct { const char *key, *name; const char *knobs[8]; } page_t;
@@ -123,11 +128,12 @@ static const page_t PAGES[] = {   /* the same pages as ui/pages.mjs (PLAY is the
 typedef struct { const char *name; const char *state; } preset_t;
 /* Engine units (0..1, an option's index); what isn't listed is the default (dsp/params.h: Init's
  * sound). Tuned on the Move by the user and locked (2026-12-12); Dub Stab and Acid Echo dropped.
- * Osc 1 and 2 at the same level in all (their default, 0.8). */
+ * Osc 1 and 2 at the same level in all (their default, 0.8). Filter (2026-12-13): Grit is the
+ * default; Long Pluck, Slow Pad, Duo Lead and Para Keys keep Clean, as tuned (filter=1). */
 static const preset_t PRESETS[] = {
     { "Init", "" },
     /* a ringing pluck, a synced echo opening out */
-    { "Long Pluck", "cutoff=.55;emphasis=.2;contour=.55;drive=.25;sub_wave=0;f_decay=.5;f_sustain=.1;"
+    { "Long Pluck", "filter=1;cutoff=.55;emphasis=.2;contour=.55;drive=.25;sub_wave=0;f_decay=.5;f_sustain=.1;"
                     "a_decay=.55;a_sustain=0;a_release=.565;level=.741;lfo_rate=.7;lfo_sync=0;press_filt=.4;"
                     "dly_time=.16667;dly_fdbk=.375;dly_tone=.063;dly_space=.62;dly_mix=.485;osc_reset=1" },
     /* saw and square an octave down, a sine sub, a little drive: dry, for the low end */
@@ -141,19 +147,19 @@ static const preset_t PRESETS[] = {
                     "lfo_rate=.714;lfo_sync=0;lfo_pitch=.07;lfo_fade=.3;press_filt=.435;dly_time=.605;dly_sync=0;"
                     "dly_fdbk=.215;dly_tone=.106;dly_space=.705;dly_mix=.51" },
     /* slow in, slow out, mellow; a long dark echo */
-    { "Slow Pad", "level=.648;cutoff=.46;emphasis=.1;contour=.74;drive=.25;osc1_wave=0;osc2_tune=.49792;"
+    { "Slow Pad", "filter=1;level=.648;cutoff=.46;emphasis=.1;contour=.74;drive=.25;osc1_wave=0;osc2_tune=.49792;"
                   "sub_wave=0;f_attack=.935;f_decay=.835;f_sustain=.8;a_attack=.815;a_sustain=.85;a_release=.55;"
                   "f_reset=1;age=.4;lfo_rate=.25;lfo_sync=0;lfo_filt=.38;press_filt=.41;dly_time=.8;dly_sync=0;"
                   "dly_fdbk=.55;dly_tone=.164;dly_space=.35;dly_mix=.61" },
     /* Duo: two saws a few cents apart, each gliding to its own note, legato; hold one pad, play
      * the other over it (Osc 2's tuning applies to its note: unison here) */
-    { "Duo Lead", "voice=1;level=.7;osc2_tune=.50208;cutoff=.58;emphasis=.3;contour=.4;drive=.3;"
+    { "Duo Lead", "filter=1;voice=1;level=.7;osc2_tune=.50208;cutoff=.58;emphasis=.3;contour=.4;drive=.3;"
                   "f_attack=.05;f_decay=.45;f_sustain=.45;a_sustain=.9;a_release=.3;glide=.4;legato=1;"
                   "age=.35;lfo_rate=.7;lfo_sync=0;lfo_pitch=.05;lfo_fade=.3;press_filt=.4;"
                   "dly_fdbk=.3;dly_tone=.3;dly_mix=.35" },
     /* Para: a square and a saw, each pad struck and let go on its own (a let-go note fades at
      * A Release); a soft keyboard sound for two-note chords, a free echo, wide */
-    { "Para Keys", "voice=2;level=.7;osc1_wave=2;osc2_wave=1;osc2_tune=.49896;cutoff=.5;emphasis=.15;"
+    { "Para Keys", "filter=1;voice=2;level=.7;osc1_wave=2;osc2_wave=1;osc2_tune=.49896;cutoff=.5;emphasis=.15;"
                    "contour=.45;f_decay=.5;f_sustain=.35;a_attack=.1;a_decay=.6;a_sustain=.7;a_release=.5;"
                    "keytrack=.5;age=.4;lfo_rate=.3;lfo_sync=0;lfo_filt=.1;press_filt=.4;"
                    "dly_sync=0;dly_time=.6;dly_fdbk=.35;dly_tone=.25;dly_space=.6;dly_mix=.45" },
@@ -190,9 +196,11 @@ static const char *const MACRO_FACTORY[NMACROS] = {
     "",
     "v|VEL>|contour", "", "k|KEY>|emphasis", "",
 };
-#define STATE_VERSION 5           /* 2: decay and release 5 ms .. 10 s (0.4.0); 3: decay shape turned down = percussive (0.6.2);
+#define STATE_VERSION 6           /* 2: decay and release 5 ms .. 10 s (0.4.0); 3: decay shape turned down = percussive (0.6.2);
                                    * 4: fixed macro knobs, VEL> on 5 (0.10);
-                                   * 5: Delay Tone centred (seque 0.4.1) */
+                                   * 5: Delay Tone centred (seque 0.4.1);
+                                   * 6: Filter Grit the default (seque 0.6.2): older sounds were Clean */
+#define FILTER_DEFAULT FILTER_STAGES   /* Grit (user 2026-12-13) */
 typedef struct {
     moono_t m;
     int preset;
@@ -255,7 +263,8 @@ static float panel_to_engine(const panel_t *pp, float f) {
     case K_BIPOLAR: return f / 10.0f + 0.5f;
     case K_SEMIS:   return f / 48.0f + 0.5f;
     case K_QUALITY: return f >= 0.5f ? 2.0f : 1.0f;
-    default:        return floorf(f + 0.5f);
+    case K_FILTER:  return f >= 0.5f ? (float)FILTER_STAGES : (float)FILTER_PAIR;
+    default:        return (float)moono_wave_to_engine(pp->id, (int)floorf(f + 0.5f));   /* (an enum: as is, a wave: the knob's order) */
     }
 }
 static float span_to_engine(const panel_t *pp, float d) {   /* a distance, for a delta's depth */
@@ -269,10 +278,11 @@ static void panel_range(const panel_t *pp, float *lo, float *hi) {
     *lo = 0.0f; *hi = 10.0f;
     if (pp->kind == K_BIPOLAR) { *lo = -5.0f; *hi = 5.0f; }
     else if (pp->kind == K_SEMIS) { *lo = -24.0f; *hi = 24.0f; }
-    else if (pp->kind == K_QUALITY) *hi = 1.0f;
+    else if (pp->kind == K_QUALITY || pp->kind == K_FILTER) *hi = 1.0f;
     else if (pp->kind == K_ENUM) {
         int n = 1;
         for (const char *c = MOONO_PARAM_INFO[pp->id].opts; *c; c++) n += *c == ',';
+        moono_wave_order(pp->id, &n);                    /* (a wave: its own list's length) */
         *hi = (float)(n - 1);
     }
 }
@@ -346,7 +356,7 @@ static void macro_assign(inst_t *s, int i, const char *def) {
                 if (pp && vel_dest(pp->key) && mc.n == 0) mc.t[mc.n++].pp = pp;
                 continue;
             }
-            if (!pp || pp->kind == K_READOUT || (mc.mode == MACRO_DELTA && pp->kind == K_QUALITY) || nf < 2) continue;
+            if (!pp || pp->kind == K_READOUT || (mc.mode == MACRO_DELTA && (pp->kind == K_QUALITY || pp->kind == K_FILTER)) || nf < 2) continue;
             macro_tgt_t *t = &mc.t[mc.n];
             t->pp = pp; t->a = strtof(f[1], NULL);
             if (mc.mode == MACRO_ABS) { if (nf < 3) continue; t->b = strtof(f[2], NULL); }
@@ -429,6 +439,22 @@ __attribute__((unused)) static void plugin_lock(inst_t *s, int id, float v, int 
 }
 
 /* the engine parameter's options, as JSON strings, into buf */
+static int opts_json(char *buf, size_t n, const char *opts, int shorten);
+/* a wave control's options in the knob's order */
+static int wave_opts_json(char *buf, size_t n, int id, int shorten) {
+    int cnt = 0; const int *o = moono_wave_order(id, &cnt);
+    if (!o) return snprintf(buf, n, "[]");
+    int w = snprintf(buf, n, "[");
+    for (int i = 0; i < cnt; i++) {
+        const char *c = MOONO_PARAM_INFO[id].opts;
+        for (int k = 0; k < o[i]; k++) c = strchr(c, ',') + 1;
+        const char *e = strchr(c, ',');
+        int len = e ? (int)(e - c) : (int)strlen(c);
+        if (shorten && len > 3) len = 3;
+        w += snprintf(buf + w, n - w, "%s\"%.*s\"", i ? "," : "", len, c);
+    }
+    return w + snprintf(buf + w, n - w, "]");
+}
 static int opts_json(char *buf, size_t n, const char *opts, int shorten) {
     int w = 0;
     w += snprintf(buf + w, n - w, "[");
@@ -468,17 +494,21 @@ static void build_contracts(inst_t *s) {
         case K_ENUM: {
             const char *opts = MOONO_PARAM_INFO[p->id].opts;
             w += snprintf(b + w, n - w, "\"type\":\"enum\",\"options\":");
-            w += opts_json(b + w, n - w, opts, 0);
-            if (p->id == MP_OSC1_WAVE || p->id == MP_OSC2_WAVE) {
+            if (p->id == MP_OSC1_WAVE || p->id == MP_OSC2_WAVE) {   /* in the knob's order */
+                w += wave_opts_json(b + w, n - w, p->id, 0);
                 w += snprintf(b + w, n - w, ",\"short_options\":");
-                w += opts_json(b + w, n - w, opts, 1);
-            }
-            w += snprintf(b + w, n - w, ",\"default\":%d}", (int)def);
+                w += wave_opts_json(b + w, n - w, p->id, 1);
+            } else w += opts_json(b + w, n - w, opts, 0);
+            w += snprintf(b + w, n - w, ",\"default\":%d}", moono_wave_to_panel(p->id, (int)def));
             break;
         }
         case K_QUALITY:
             w += snprintf(b + w, n - w, "\"type\":\"enum\",\"options\":[\"%s\",\"%s\"],\"default\":1}",
                           QUALITY_OPTS[0], QUALITY_OPTS[1]);
+            break;
+        case K_FILTER:
+            w += snprintf(b + w, n - w, "\"type\":\"enum\",\"options\":[\"%s\",\"%s\"],\"default\":%d}",
+                          FILTER_OPTS[0], FILTER_OPTS[1], FILTER_DEFAULT == FILTER_STAGES);
             break;
         case K_READOUT:
             w += snprintf(b + w, n - w, "\"type\":\"float\",\"min\":0,\"max\":100,\"step\":0.1,\"unit\":\"%%\",\"access\":\"read\",\"default\":0}");
@@ -586,7 +616,10 @@ static void apply_pairs(inst_t *s, const char *str) {
                 for (const char *q = val; *q && k < sizeof s->pname - 1; q++) if (*q != ';' && *q != '|') s->pname[k++] = *q;
                 s->pname[k] = 0;
             }
-            else if (!strcmp(key, "moono")) s->state_ver = atoi(val);
+            else if (!strcmp(key, "moono")) {
+                s->state_ver = atoi(val);
+                pset(s, MP_FILTER, s->state_ver >= 6 ? (float)FILTER_DEFAULT : (float)FILTER_PAIR);   /* (before 6: made on Clean) */
+            }
             else if (macro_index(key) >= 0) {
                 int i = macro_index(key);
                 if (s->state_ver < 4) {                  /* before the fixed set: only VEL> on 4 carries over, to 5 */
@@ -602,7 +635,9 @@ static void apply_pairs(inst_t *s, const char *str) {
             }
             else if (!legacy_pair(s, key, strtof(val, NULL))) {
                 int id = moono_param_index(key);
-                if (id >= 0) pset(s, id, strtof(val, NULL));
+                float f = strtof(val, NULL);
+                if (id == MP_FILTER && f < (float)FILTER_PAIR) f = (float)FILTER_PAIR;   /* Clean or Grit: Linear isn't a sound's */
+                if (id >= 0) pset(s, id, f);
             }
         }
         c = *end ? end + 1 : end;
@@ -618,9 +653,10 @@ static void reset_to_defaults(inst_t *s) {
     memset(s->macro, 0, sizeof s->macro);
     for (int i = 0; i < NMACROS; i++) macro_assign(s, i, MACRO_FACTORY[i]);
     for (int i = 0; i < MP_COUNT; i++) {
-        if (i == MP_OVERSAMPLE || i == MP_FILTER || i == MP_PASSES) continue;   /* the engine's, not a sound's */
+        if (i == MP_OVERSAMPLE || i == MP_PASSES) continue;   /* the engine's, not a sound's */
         pset(s, i, MOONO_PARAM_INFO[i].def);
     }
+    pset(s, MP_FILTER, (float)FILTER_DEFAULT);                 /* a sound's: Grit unless it says */
 }
 
 /* A whole sound (a preset, a saved state) lands at once, as a step's value does: no 40 ms knob
@@ -645,7 +681,7 @@ static void *v2_create(const char *module_dir, const char *json_defaults) {
     if (!s) return NULL;
     moono_init(&s->m, (float)MOVE_SAMPLE_RATE, 0x6d6f6f6eu);
     moono_delay_init(&s->dly, (float)MOVE_SAMPLE_RATE, 0x6d6f6f6eu);
-    moono_set(&s->m, MP_FILTER, FILTER_PAIR);
+    moono_set(&s->m, MP_FILTER, FILTER_DEFAULT);
     moono_set(&s->m, MP_OVERSAMPLE, 2.0f);    /* 4x: Quality High (Normal, 2x, is the cheaper choice) */
     moono_set(&s->m, MP_PASSES, 0.0f);
     for (int i = 0; i < MP_COUNT; i++) { s->base[i] = moono_get(&s->m, i); s->ovr[i] = NAN; }
@@ -727,6 +763,7 @@ static void v2_set(void *p, const char *key, const char *val) {
     if (!strcmp(key, "state")) {
         reset_to_defaults(s);
         s->state_ver = 1;                        /* "moono=N" at its start says otherwise */
+        pset(s, MP_FILTER, (float)FILTER_PAIR);  /* (an old sound: Clean) */
         apply_pairs(s, val);
         s->state_ver = STATE_VERSION;
         snap_all(s);
@@ -748,6 +785,7 @@ static void v2_set(void *p, const char *key, const char *val) {
     s->ovr[pp->id] = NAN;                                /* the knob turned: it, not a step, until the next */
     if (!strcmp(val, "default")) {                       /* Delete + touch on Moono's screen */
         if (pp->kind == K_QUALITY) pset(s, MP_OVERSAMPLE, 2.0f);
+        else if (pp->kind == K_FILTER) pset(s, MP_FILTER, (float)FILTER_DEFAULT);
         else pset(s, pp->id, MOONO_PARAM_INFO[pp->id].def);
         return;
     }
@@ -757,14 +795,19 @@ static void v2_set(void *p, const char *key, const char *val) {
     switch (pp->kind) {
     case K_DIAL: case K_BIPOLAR: case K_SEMIS: if (numeric) set_panel(s, pp, f); break;
     case K_ENUM: {
-        int i = enum_label_index(MOONO_PARAM_INFO[pp->id].opts, val);
-        if (i < 0 && numeric) i = (int)(f + 0.5f);
+        int i = enum_label_index(MOONO_PARAM_INFO[pp->id].opts, val);   /* a label: the engine's index */
+        if (i < 0 && numeric) i = moono_wave_to_engine(pp->id, (int)(f + 0.5f));   /* a number: the knob's position */
         if (i >= 0) pset(s, pp->id, (float)i);
         break;
     }
     case K_QUALITY: {
         int i = !strcmp(val, "High") ? 1 : !strcmp(val, "Normal") ? 0 : numeric ? (int)(f + 0.5f) : -1;
         if (i >= 0) pset(s, MP_OVERSAMPLE, i >= 1 ? 2.0f : 1.0f);
+        break;
+    }
+    case K_FILTER: {
+        int i = !strcmp(val, FILTER_OPTS[1]) ? 1 : !strcmp(val, FILTER_OPTS[0]) ? 0 : numeric ? (int)(f + 0.5f) : -1;
+        if (i >= 0) pset(s, MP_FILTER, i >= 1 ? (float)FILTER_STAGES : (float)FILTER_PAIR);
         break;
     }
     }
@@ -817,7 +860,7 @@ static int v2_get(void *p, const char *key, char *buf, int n) {
         int w = snprintf(buf, (size_t)n, "moono=%d;preset=%d", STATE_VERSION, s->preset);
         if (s->pname[0] && w < n) w += snprintf(buf + w, (size_t)(n - w), ";pname=%s", s->pname);
         for (int i = 0; i < MP_COUNT && w < n; i++) {
-            if (i == MP_FILTER || i == MP_PASSES) continue;
+            if (i == MP_PASSES) continue;
             w += snprintf(buf + w, (size_t)(n - w), ";%s=%.6g", MOONO_PARAM_INFO[i].key, pget(s, i));
         }
         for (int i = 0; i < NMACROS && w < n; i++) {   /* (after the controls: an absolute macro's knob doesn't rewrite them) */
@@ -836,8 +879,9 @@ static int v2_get(void *p, const char *key, char *buf, int n) {
     case K_DIAL:    return snprintf(buf, (size_t)n, "%.3f", PV(pp->id) * 10.0f);
     case K_BIPOLAR: return snprintf(buf, (size_t)n, "%.3f", (PV(pp->id) - 0.5f) * 10.0f);
     case K_SEMIS:   return snprintf(buf, (size_t)n, "%.3f", (PV(pp->id) - 0.5f) * 48.0f);
-    case K_ENUM:    return snprintf(buf, (size_t)n, "%d", (int)PV(pp->id));
+    case K_ENUM:    return snprintf(buf, (size_t)n, "%d", moono_wave_to_panel(pp->id, (int)PV(pp->id)));
     case K_QUALITY: return snprintf(buf, (size_t)n, "%d", PV(MP_OVERSAMPLE) >= 1.5f ? 1 : 0);
+    case K_FILTER:  return snprintf(buf, (size_t)n, "%d", PV(MP_FILTER) >= 1.5f ? 1 : 0);
     case K_READOUT: return snprintf(buf, (size_t)n, "%.1f", s->cpu_pct);
     }
 #undef PV

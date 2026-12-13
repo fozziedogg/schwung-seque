@@ -5,7 +5,7 @@
  * (tr.mlocks, sent to the DSP as "mnl:<track>"). ui.js gives it what it needs
  * from the rest of seque through `ui` (below); the pure helpers are exported.
  */
-import { PARAMS as MOONO_PARAMS, engineValue as moonoEngineValue } from "./moono_pages.mjs";
+import { PARAMS as MOONO_PARAMS, engineValue as moonoEngineValue, enumPanel as moonoEnumPanel } from "./moono_pages.mjs";
 import { createController as createMoonoController } from "./moono_controller.mjs";
 import { knobColors as moonoKnobColors } from "./moono_leds.mjs";
 import { MOONO_SUB, MOONO_POINTS, MOONO_LOCKS, OUT_MOONO, SPEEDS, STEPS } from "./model.mjs";
@@ -22,7 +22,7 @@ export function moonoEng(k, v) { const p = MOONO_PARAMS[k]; return p && !p.io ? 
 export function moonoPanelValue(k, e) {                 /* engine units -> the panel's (moono_pages.mjs) */
     const p = MOONO_PARAMS[k];
     if (!p) return e;
-    if (p.kind === "enum") return Math.round(e);
+    if (p.kind === "enum") return moonoEnumPanel(p, e);   /* (a wave: the knob's order) */
     if (p.kind === "bipolar") return Math.round((e - 0.5) * 10 * 10000) / 10000;
     if (p.kind === "semis") return Math.round((e - 0.5) * 48 * 100) / 100;
     return Math.round(e * 10 * 10000) / 10000;
@@ -252,20 +252,31 @@ export function createMoonoHost(ui) {
     }
     function readMoonoSound(t) {
         if (tracks[t].output !== OUT_MOONO || typeof host_module_get_param !== "function") return;
+        if (moonoPending.some(([pt]) => pt === t)) return;      /* its saved sound not given yet: the voice's isn't it (2026-12-13: an autosave read the default over it) */
         const v = host_module_get_param("mno:" + t + ":state");
         if (typeof v === "string" && v.length) tracks[t].mstate = v;
     }
     function readMoonoSounds() { tracks.forEach((tr, t) => { if (tr.output === OUT_MOONO) readMoonoSound(t); }); }
     /* a project loaded (or a track's route sent): its saved sound to the voice, after the route */
     function giveMoonoSound(t) { if (tracks[t].output === OUT_MOONO) moonoPending.push([t, tracks[t].mstate || null]); }   /* (and its per-step values) */
+    /* the track's Moono exists in the DSP: its route has landed (the route is resent until it does;
+     * a sound sent before that is dropped, so it waits here) */
+    function moonoReady(t) {
+        if (typeof host_module_get_param !== "function") return true;
+        const v = host_module_get_param("mno:" + t + ":preset");
+        return typeof v === "string" && v.length > 0;
+    }
     function moonoTick() {
+        const wait = [];
         while (moonoPending.length) {
-            const [t, st] = moonoPending.shift();
+            const item = moonoPending.shift(), [t, st] = item;
             if (tracks[t].output !== OUT_MOONO || typeof host_module_set_param !== "function") continue;
+            if (!moonoReady(t)) { wait.push(item); continue; }   /* not yet: next tick */
             if (st !== null) host_module_set_param("mno:" + t + ":state", st);
             moonoAdoptMotion(t);
             sendMoonoLocks(t);                               /* (bases taken from the sound just given) */
         }
+        moonoPending.push(...wait);
         if (!moonoLayer) { if (mlRec) mlockEnd(); return; }
         if (tracks[moonoLayer.t].output !== OUT_MOONO) { stopMoonoLayer(); return; }   /* its track left MOONO */
         const now = Date.now(), ctl = moonoLayer.ctl;

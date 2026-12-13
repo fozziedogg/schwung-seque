@@ -131,6 +131,8 @@ function shape(wave, ph, pw = 0.5, cycle = 0) {
     case 1: return 1 - 2 * ph;                              /* saw (down, as the oscillator) */
     case 2: return ph < 0.5 ? 1 : -1;                       /* square */
     case 3: return ph < pw ? 1 : -1;                        /* pulse */
+    case 4: return ph < 0.75 ? -1 + 2 * ph / 0.75 : 1 - 2 * (ph - 0.75) / 0.25;   /* shark (dsp SHARK_RISE) */
+    case 5: return ph < 0.1 ? 1 : -1;                       /* narrow (dsp NARROW_W) */
     default: {                                              /* S&H: a fixed walk, one step a cycle */
         const n = Math.sin((cycle + 1) * 12.9898) * 43758.5453;
         return (n - Math.floor(n)) * 2 - 1;
@@ -193,7 +195,7 @@ export function drawLfo(g, ev, focus, x0, y0, w, h) {
         if (trig === 2) c = 0.3;
         else if (c >= stopAt) c = stopAt >= 1 ? 0 : stopAt;
         const env = !fading ? 1 : fd < 0 ? Math.min(1, t / ft) : Math.max(0, 1 - t / ft);
-        const v = shape(wave, c % 1, 0.5, Math.floor(c));
+        const v = shape(wave === 3 ? -1 : wave, c % 1, 0.5, Math.floor(c));   /* (LFO 3 is S&H, not the oscillators' pulse) */
         return a * env * (uni ? (v + 1) / 2 : v);
     });
 }

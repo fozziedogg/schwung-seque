@@ -13,7 +13,7 @@
 
 #include "moono_dsp.h"
 
-enum { MOONO_CC_DIAL, MOONO_CC_BIPOLAR, MOONO_CC_SEMIS, MOONO_CC_ENUM, MOONO_CC_QUALITY };
+enum { MOONO_CC_DIAL, MOONO_CC_BIPOLAR, MOONO_CC_SEMIS, MOONO_CC_ENUM, MOONO_CC_QUALITY, MOONO_CC_FILTER, MOONO_CC_WAVE };
 typedef struct { int cc; const char *key; int id; int kind; } moono_cc_t;
 
 extern const moono_cc_t MOONO_CCS[];

@@ -75,9 +75,9 @@ test("knobs: Schwung's feel: 0.5% of the range a detent however fast, Shift fine
     ctl.setPage(PG("osc"));
     ctl.knobTouch(0, true, 10000);
     for (let k = 0; k < 3; k++) ctl.knobTurn(0, 1, 10000 + k);
-    assert.equal(io.vals.osc1_wave, "1", "three detents: no change yet");
+    assert.equal(io.vals.osc1_wave, "0", "three detents: no change yet (Saw, the knob's first)");
     ctl.knobTurn(0, 1, 10003);
-    assert.equal(io.vals.osc1_wave, "2");
+    assert.equal(io.vals.osc1_wave, "1", "Square, next in the knob's order");
 });
 
 test("pages: jog and arrows stop at the ends; a touch highlights, a turn takes the screen", () => {

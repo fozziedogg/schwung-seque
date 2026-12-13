@@ -23,7 +23,7 @@ export const PAGES = [
 ];
 export const MACRO_PAGE = PAGES.length - 1;
 /* MENU > Settings (jog click, first row): set-and-forget switches; the Shift layers that have one stay too */
-export const SETTINGS = ["lfo_pol", "mod_src", "voice", "legato", "env_reset", "f_reset", "osc_reset", "quality"];
+export const SETTINGS = ["lfo_pol", "mod_src", "voice", "legato", "env_reset", "f_reset", "osc_reset", "filter", "quality"];
 export const NMACROS = 8;
 
 /* ---- formatting (the engine's mappings, dsp/moono_dsp.c) ---------------------------------- */
@@ -79,7 +79,9 @@ const P = {};
 function p(key, label, name, kind, fmt, opts, graph, color, offAtZero) {
     P[key] = { key, label, name, kind, fmt, opts: opts || null, graph: graph || null, color, offAtZero: !!offAtZero };
 }
-const WAVES = ["Tri", "Saw", "Square", "Pulse"];
+const WAVES = ["Tri", "Saw", "Square", "Pulse", "Shark", "Narrow"];   /* by the engine's index (dsp/params.h) */
+/* the knob's order (dsp/params.h MOONO_WAVE1/2_ORDER): position -> the engine's index; Narrow is Osc 2's */
+const WAVE1_ORDER = [1, 2, 3, 0, 4], WAVE2_ORDER = [1, 2, 3, 5, 0, 4];
 const LFO_WAVES = ["Tri", "Saw", "Square", "S&H"];
 const LFO_TRIGS = ["Free", "Trig", "Hold", "One", "Half"];
 const SUB_WAVES = ["Sq -1", "Sine -1", "Tri -1", "Sq -2", "Sine -2", "Tri -2"];
@@ -103,11 +105,15 @@ p("emphasis",   "RES",  "Resonance",       "dial",    (v) => dial(v * 10), null,
 p("contour",    "ENV",  "Env Amount",      "dial",    (v, vals) => v <= 0 ? "Off" : signed((vals && vals.f_invert >= 0.5 ? -1 : 1) * v * v * 9, 1, " oct"), null, "filter", "filter", true);
 p("drive",      "DRIV", "Drive",           "dial",    off((v) => signed(v * 24, 1, " dB")), null, "drive", "drive", true);
 p("glide",      "GLID", "Glide",           "dial",    off((v) => time(0.001 * Math.pow(10, v * 3.3))), null, null, "play", true);
-p("osc1_wave",  "1WAV", "Osc 1 Wave",      "enum",    (i) => WAVES[i] || "?", WAVES, "osc", "osc1");
+p("osc1_wave",  "1WAV", "Osc 1 Wave",      "enum",    (i) => WAVES[i] || "?", WAVE1_ORDER.map((e) => WAVES[e]), "osc", "osc1");
+P.osc1_wave.order = WAVE1_ORDER;
 p("osc1_lvl",   "1VOL", "Osc 1 Level",     "dial",    (v) => dial(v * 10), null, "osc", "osc1");
 p("pw",         "1PW",  "Osc 1 Width",     "dial",    (v) => `${Math.round((0.5 - 0.45 * v) * 100)}%`, null, "osc", "osc1");
-p("osc2_wave",  "2WAV", "Osc 2 Wave",      "enum",    (i) => WAVES[i] || "?", WAVES, "osc", "osc2");
+p("osc2_wave",  "2WAV", "Osc 2 Wave",      "enum",    (i) => WAVES[i] || "?", WAVE2_ORDER.map((e) => WAVES[e]), "osc", "osc2");
+P.osc2_wave.order = WAVE2_ORDER;
 p("osc2_lvl",   "2VOL", "Osc 2 Level",     "dial",    (v) => dial(v * 10), null, "osc", "osc2");
+/* Shift + 1VOL: filter FM, Osc 2's wave moving the cutoff (dsp: amount squared x 4 octaves) */
+p("osc2_ffm",   "FFM",  "Osc 2 > Filter",  "dial",    off((v) => `${(v * v * 4).toFixed(2)} oct`), null, "filter", "osc2", true);
 p("osc2_tune",  "2TUN", "Osc 2 Tune",      "semis",   tuneText, null, "osc", "osc2");
 /* in a knob's 32 px column: +7ST, or +7+3C with cents */
 /* Osc 2 in Lo: 2TUN is its rate, 0.5..8 Hz */
@@ -201,6 +207,8 @@ p("voice",      "VOIC", "Voice Mode",      "enum",    (i) => ["Mono", "Duo", "Pa
 p("age",        "AGE",  "Age",             "dial",    (v) => dial(v * 10), null, null, "play", true);
 p("bass_comp",  "BASS", "Bass Comp",       "dial",    (v) => dial(v * 10), null, null, "play");
 p("level",      "LVL",  "Level",           "dial",    (v) => dial(v * 10), null, null, "amp");
+/* the ladder (plugin.c FILTER_OPTS): Clean = Pair, Grit = Stages; a sound's, saved with it */
+p("filter",     "FLTR", "Filter",          "enum",    (i) => i ? "Grit" : "Clean", ["Clean", "Grit"], null, "filter");
 p("quality",    "QUAL", "Quality",         "enum",    (i) => i ? "High" : "Normal", ["Normal", "High"], null, "play");
 
 /* the delay */
@@ -263,7 +271,7 @@ export function isOff(prm, v) {
 export const SHIFT_KEYS = {
     contour: "keytrack", drive: "bass_comp", glide: "legato", osc1_wave: "pitch",   /* (not CUT, RES: Shift is their fine tuning) */
     a_decay: "a_dshape", f_attack: "f_invert", f_decay: "f_dshape", sub_lvl: "sub_wave", lfo_rate: "lfo_sync",
-    osc2_wave: "osc_sync", osc2_lvl: "osc2_lo", noise_lvl: "noise_pink",
+    osc2_wave: "osc_sync", osc2_lvl: "osc2_lo", noise_lvl: "noise_pink", osc1_lvl: "osc2_ffm",
     dly_time: "dly_sync", dly_space: "dly_ping", dly_mix: "dly_mode",
     a_sustain: "env_reset", f_sustain: "f_reset", a_attack: "osc_reset", pw: "voice",
     lfo_amt: "lfo_dest", mod_amt: "mod_dest",
@@ -295,13 +303,19 @@ export function frac(prm, v) {
 }
 /* panel value -> engine units (0..1, or the index) for the formatter */
 function engine(prm, v) {
-    if (prm.kind === "enum") return Math.round(v);
+    if (prm.kind === "enum") return prm.order ? prm.order[Math.max(0, Math.min(prm.order.length - 1, Math.round(v)))] : Math.round(v);
     if (prm.kind === "bipolar") return v / 10 + 0.5;
     if (prm.kind === "semis") return v / 48 + 0.5;
     return v / 10;
 }
 /* panel value -> engine units (0..1, or the index) */
 export function engineValue(prm, v) { return engine(prm, v); }
+/* an enum's engine index -> the knob's position (a wave Osc 1 doesn't offer: Pulse's) */
+export function enumPanel(prm, e) {
+    if (!prm.order) return Math.round(e);
+    const i = prm.order.indexOf(Math.round(e));
+    return i >= 0 ? i : 2;
+}
 /* the touched knob's label: the control's own compact form, if it has one */
 export function cellText(prm, v, vals) {
     if (v === null || v === undefined || !isFinite(v)) return "--";

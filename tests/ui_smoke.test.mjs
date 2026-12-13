@@ -3638,6 +3638,29 @@ test("MOONO: a pad's pressure goes to the track's Moono (mpr; the DSP takes its 
     settings(); click(); jog(-7); click(); settings(); sync();   /* back to USB 10 */
 });
 
+test("MOONO: a track's saved sound waits until its Moono exists in the DSP (route not landed yet), and an autosave meanwhile doesn't read the default over it", () => {
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
+    const get = globalThis.host_module_get_param;
+    sync(40);
+    const at0 = sent.params.length;
+    settings(); click(); jog(30); click(); settings(); sync();   /* Output: MOONO (its voice answers: ready) */
+    const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
+    globalThis.host_module_get_param = (k) => (k === "mno:" + t + ":state" ? "moono=6;cutoff=0.123" : get(k));
+    settings(); click(); jog(-7); click(); settings(); sync();   /* USB: the sound read and kept, "cutoff=0.123" */
+    let ready = false;                                   /* the DSP's Moono for it not there yet: every mno: key unanswered */
+    globalThis.host_module_get_param = (k) => (k.startsWith("mno:" + t + ":") ? (ready ? (k.endsWith(":state") ? "moono=6;cutoff=0.5" : "0.5") : null) : get(k));
+    const at = sent.params.length;
+    settings(); click(); jog(7); click(); settings();     /* MOONO again */
+    sync(); wait(3000); sync();                          /* ticks and an autosave, the voice still missing */
+    const given = () => sent.params.slice(at).filter(([k]) => k === "mno:" + t + ":state").map(([, v]) => v);
+    assert.deepEqual(given(), [], "nothing sent before the voice exists");
+    ready = true; sync();
+    assert.deepEqual(given(), ["moono=6;cutoff=0.123"], "its own sound, once, when it exists");
+    globalThis.host_module_get_param = get;
+    settings(); click(); jog(-7); click(); settings(); sync();   /* back to USB 10 */
+});
+
 test("Track settings' Device lists only what lives on the track's output: USB gear on USB, Move slot devices (on: move) on MOVE", () => {
     sync(40);
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);

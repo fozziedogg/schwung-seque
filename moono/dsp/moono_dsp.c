@@ -71,9 +71,23 @@ static inline float blamp(float t, float dt) {
 
 static inline float wrap1(float t) { return t >= 1.0f ? t - 1.0f : t < 0.0f ? t + 1.0f : t; }
 
-/* one oscillator sample at phase p (0..1), increment dt, wave 0 tri 1 saw 2 square 3 pulse */
+/* Shark: rises over SHARK_RISE of the cycle, falls over the rest (a triangle leaning toward a saw).
+ * Narrow: a pulse of NARROW_W, whatever PW says (Osc 1's PW still shapes Pulse). */
+#define SHARK_RISE 0.75f
+#define NARROW_W   0.10f
+#define W_SHARK    4
+#define W_NARROW   5
+
+/* one oscillator sample at phase p (0..1), increment dt, wave 0 tri 1 saw 2 square 3 pulse 4 shark 5 narrow */
 static inline float osc_sample(float p, float dt, int wave, float w) {
     switch (wave) {
+    case W_SHARK: {
+        const float r = SHARK_RISE;
+        float v = p < r ? -1.0f + 2.0f * p / r : 1.0f - 2.0f * (p - r) / (1.0f - r);   /* mean 0 */
+        /* its two corners, each a slope change of 2/r + 2/(1-r) per cycle: BLAMPs, as the triangle's */
+        v += (1.0f / r + 1.0f / (1.0f - r)) * dt * (blamp(p, dt) - blamp(wrap1(p - r + 1.0f), dt));
+        return v;
+    }
     case 0: {
         float v = 1.0f - 4.0f * fabsf(p - 0.5f);                 /* -1 at 0, +1 at 0.5 */
         v += 4.0f * dt * (blamp(p, dt) - blamp(wrap1(p + 0.5f), dt));
@@ -82,7 +96,7 @@ static inline float osc_sample(float p, float dt, int wave, float w) {
     case 1:
         return 2.0f * p - 1.0f - blep(p, dt);
     default: {
-        if (wave == 2) w = 0.5f;
+        if (wave == 2) w = 0.5f; else if (wave == W_NARROW) w = NARROW_W;
         float v = p < w ? 1.0f : -1.0f;
         v += blep(p, dt) - blep(wrap1(p - w + 1.0f), dt);
         return v - (2.0f * w - 1.0f);                            /* AC-coupled */
@@ -95,8 +109,9 @@ static inline float osc_naive(float p, int wave, float w) {
     switch (wave) {
     case 0: return 1.0f - 4.0f * fabsf(p - 0.5f);
     case 1: return 2.0f * p - 1.0f;
+    case W_SHARK: return p < SHARK_RISE ? -1.0f + 2.0f * p / SHARK_RISE : 1.0f - 2.0f * (p - SHARK_RISE) / (1.0f - SHARK_RISE);
     default:
-        if (wave == 2) w = 0.5f;
+        if (wave == 2) w = 0.5f; else if (wave == W_NARROW) w = NARROW_W;
         return (p < w ? 1.0f : -1.0f) - (2.0f * w - 1.0f);
     }
 }
@@ -107,12 +122,13 @@ static inline float osc_naive(float p, int wave, float w) {
  * triangle's corners are left sharp (their aliasing is -40 dB down, and oversampled). */
 static inline float osc2_sync(moono_t *m, float dt, int wave, float w, float ts) {
     float p = m->ph2, t = 0.0f, owed_prev = 0.0f, owed_now = 0.0f;
-    if (wave == 2) w = 0.5f;
+    if (wave == 2) w = 0.5f; else if (wave == W_NARROW) w = NARROW_W;
+    const int pulse = wave == 2 || wave == 3 || wave == W_NARROW;   /* (Tri, Shark: corners only, left sharp) */
     for (int guard = 0; guard < 8; guard++) {
         float te = 2.0f, h = 0.0f, np = p;   /* the next event: when, its step, the phase after */
         int reset = 0;
         if (wave == 1) { float e = t + (1.0f - p) / dt; if (e < te) { te = e; h = -2.0f; np = 0.0f; } }
-        else if (wave >= 2) {
+        else if (pulse) {
             float e = p < w ? t + (w - p) / dt : t + (1.0f - p) / dt;
             if (e < te) { te = e; h = p < w ? -2.0f : 2.0f; np = p < w ? w : 0.0f; }
         }
@@ -249,13 +265,13 @@ static inline float env_tick(moono_env_t *e) {
     return e->v;
 }
 
-/* ---- drift: a value that wanders to a new random target every 0.4-2 s ------------------- */
+/* ---- drift: a value that wanders to a new random target, every 0.4-2 s at Age 0, 0.3-1 s at 10 -- */
 
-static inline float drift_tick(moono_drift_t *d, uint32_t *rng, int samples, float sr) {
+static inline float drift_tick(moono_drift_t *d, uint32_t *rng, int samples, float sr, float age) {
     d->countdown -= samples;
     if (d->countdown <= 0) {
         d->target = rnd(rng);
-        d->countdown = (int)((1.2f + 0.8f * rnd(rng)) * sr);
+        d->countdown = (int)(((1.2f - 0.55f * age) + (0.8f - 0.45f * age) * rnd(rng)) * sr);
     }
     d->v += (d->target - d->v) * d->coef;
     return d->v;
@@ -270,6 +286,8 @@ static void update_derived(moono_t *m) {
     m->aenv.dshape = 12.0f * (1.0f - m->p[MP_A_DSHAPE]);
     float g = m->p[MP_GLIDE];
     m->g_att = 1.0f - expf(-1.0f / (0.003f * m->sr));   /* Para: an oscillator's gate opens in ~3 ms */
+    /* Age: the drift glides to its targets in 0.7 s at 0, 0.3 s at 10 */
+    for (int i = 0; i < 3; i++) m->drift[i].coef = 1.0f - expf(-(float)MOONO_CTRL / ((0.7f - 0.4f * m->p[MP_AGE]) * m->sr));
     m->glide_coef = g <= 0.0f ? 1.0f : 1.0f - expf(-1.0f / (0.001f * powf(10.0f, g * 3.3f) * 0.33f * m->sr));
 }
 
@@ -371,7 +389,6 @@ void moono_init(moono_t *m, float sr, uint32_t seed) {
     for (int i = 0; i < 4; i++) m->tol[i] = rnd(&m->rng);
     m->osc2_trim = rnd(&m->rng);
     for (int i = 0; i < 3; i++) {
-        m->drift[i].coef = 1.0f - expf(-(float)MOONO_CTRL / (0.7f * sr));
         m->drift[i].v = m->drift[i].target = rnd(&m->rng);
         m->drift[i].countdown = (int)((0.5f + 0.5f * rnd(&m->rng)) * sr);
     }
@@ -403,6 +420,7 @@ static void trigger(moono_t *m, int oscs) {   /* oscs: the oscillators taking a 
     case LFO_HOLD: m->lfo_hold = m->lfo_out; break;
     default: break;
     }
+    for (int i = 0; i < 3; i++) m->note_rnd[i] = rnd(&m->rng);   /* Age: this note's own tuning and cutoff */
     m->fenv.stage = m->fenv.v > 1e-3f ? fst : 1;
     m->aenv.stage = m->aenv.v > 1e-3f ? st : 1;
     if (m->p[MP_OSC_RESET] >= 0.5f) {                  /* Osc Reset: every attack the same */
@@ -671,9 +689,9 @@ static void control_tick(moono_t *m) {
     m->s_lnoise  += (m->p[MP_NOISE_LVL] - m->s_lnoise)  * a;
 
     const float age = m->p[MP_AGE];
-    float d1 = drift_tick(&m->drift[0], &m->rng, MOONO_CTRL, m->sr);
-    float d2 = drift_tick(&m->drift[1], &m->rng, MOONO_CTRL, m->sr);
-    float df = drift_tick(&m->drift[2], &m->rng, MOONO_CTRL, m->sr);
+    float d1 = drift_tick(&m->drift[0], &m->rng, MOONO_CTRL, m->sr, age);
+    float d2 = drift_tick(&m->drift[1], &m->rng, MOONO_CTRL, m->sr, age);
+    float df = drift_tick(&m->drift[2], &m->rng, MOONO_CTRL, m->sr, age);
 
     /* modulation: LFO -1..1, faded in after a trigger, scaled by the Mod Ctrl source */
     const float dt = (float)MOONO_CTRL / m->sr;
@@ -746,8 +764,10 @@ static void control_tick(moono_t *m) {
     /* pitch: glide was advanced per sample by the caller */
     const float tune = m->bend + mod_semis + (m->p[MP_PITCH] - 0.5f) * 48.0f;   /* bend, LFO, Tune */
     float note = m->pitch + tune, note2 = m->pitch2 + tune;
-    float cents1 = age * 5.0f * d1;
-    float cents2 = age * (5.0f * d2 + 4.0f * m->osc2_trim);
+    /* Age, straight up to 10 (user 2026-12-13, "more drastic"; was 5 / 4 cents and 0.04 oct): each
+     * oscillator drifts up to +-20 cents, Osc 2 sits up to 10 off, each note lands up to 8 cents off */
+    float cents1 = age * (20.0f * d1 + 8.0f * m->note_rnd[0]);
+    float cents2 = age * (20.0f * d2 + 10.0f * m->osc2_trim + 8.0f * m->note_rnd[1]);
     float oct2 = (m->s_tune - 0.5f) * 4.0f;                     /* Osc 2 Tune: +-24 semitones */
     float f1 = 440.0f * exp2f((note - 69.0f) / 12.0f + cents1 / 1200.0f);
     float f2 = 440.0f * exp2f((note2 - 69.0f) / 12.0f + oct2 + cents2 / 1200.0f);
@@ -763,7 +783,7 @@ static void control_tick(moono_t *m) {
      * so velocity reaches the filter with Contour at 0 too (user 2026-12-11: "doesn't do very much") */
     float oct = m->s_cut * 10.0f + amount * env + reach(vf) * VEL_FILT_OCT * (m->vel - 1.0f)
               + reach(m->p[MP_KEYTRACK]) * (m->kt_note - 60.0f) / 12.0f
-              + age * 0.04f * df + mod_oct;
+              + age * (0.2f * df + 0.14f * m->note_rnd[2]) + mod_oct;   /* wander +-15 %, each note +-10 % */
     float fc = 20.0f * exp2f(oct);
     float fmax = 0.45f * m->fs < 24000.0f * m->os ? 0.45f * m->fs : 24000.0f * m->os;
     fc = clampf(fc, 8.0f, fmax);
@@ -839,7 +859,8 @@ static void render_ctrl(moono_t *m, float *out) {
     float os_buf[MOONO_CTRL * MOONO_MAX_OS];
     const int sw = (int)m->p[MP_SUB_WAVE];
     const int fast = m->lfo_fast, uni = m->p[MP_LFO_POL] >= 0.5f;
-    float rp = 1.0f, q = 1.0f, Gm[4];
+    float rp = 1.0f, q = 1.0f, lfo_oct = 0.0f, Gm[4];
+    const float ffm = m->p[MP_OSC2_FFM] * m->p[MP_OSC2_FFM] * 4.0f;   /* filter FM: octaves per unit of Osc 2 */
     for (int i = 0; i < n; i++) {
         if (fast && i % os == 0) {             /* audio rate: the LFO moves on per base-rate sample */
             m->lfo_ph += m->lfo_inc;
@@ -848,7 +869,8 @@ static void render_ctrl(moono_t *m, float *out) {
             m->lfo_out = w;
             if (uni) w = 0.5f * (w + 1.0f);
             rp = exp2f(w * m->fm_p);
-            float fi = clampf(m->fc_base * exp2f(w * m->fm_f), 8.0f, 0.47f * m->fs);
+            lfo_oct = w * m->fm_f;
+            float fi = clampf(m->fc_base * exp2f(lfo_oct), 8.0f, 0.47f * m->fs);
             q = m->fm_f > 0.0f ? tanf(PI_F * fi / m->fs) / m->g_base : 1.0f;
             if (lmod == MP_PW) pw = 0.5f - 0.45f * clampf(m->s_pw + w * m->lmod_amt, 0.0f, 1.0f);
             else if (lmod == MP_LEVEL) {
@@ -858,8 +880,6 @@ static void render_ctrl(moono_t *m, float *out) {
         }
         float dt1 = m->inc1, dt2 = m->inc2;
         if (fast) { dt1 = clampf(dt1 * rp, 0.0f, 0.45f); dt2 = clampf(dt2 * rp, 0.0f, 0.45f); }
-        const float *G = m->G;
-        if (fast && q != 1.0f) { for (int j = 0; j < 4; j++) Gm[j] = m->G[j] * q; G = Gm; }
         float p1 = m->ph1 + dt1;
         int wrapped = p1 >= 1.0f;
         if (wrapped) { p1 -= 1.0f; m->sub = -m->sub; if (m->sub > 0.0f) m->sub2 = -m->sub2; }
@@ -879,6 +899,16 @@ static void render_ctrl(moono_t *m, float *out) {
             o2 = osc_sample(p2, dt2, w2, pw2);
             m->o2_prev = osc_naive(p2, w2, pw2); m->o2_res = 0.0f;   /* ready if Sync comes on */
         }
+
+        /* the ladder's coefficients: as ramped, moved by the LFO at audio rate, and by Osc 2 (filter FM:
+         * its wave, before its level, so a silent Osc 2 can still move the filter; Lo: not an oscillator) */
+        const float *G = m->G;
+        if (ffm > 0.0f && !lo2) {
+            float fi = clampf(m->fc_base * exp2f((fast ? lfo_oct : 0.0f) + o2 * ffm), 8.0f, 0.47f * m->fs);
+            float qf = tanf(PI_F * fi / m->fs) / m->g_base;
+            for (int j = 0; j < 4; j++) Gm[j] = m->G[j] * qf;
+            G = Gm;
+        } else if (fast && q != 1.0f) { for (int j = 0; j < 4; j++) Gm[j] = m->G[j] * q; G = Gm; }
 
         /* sub: a flip-flop on osc 1's reset, its steps band-limited with osc 1's own timing */
         float sb;

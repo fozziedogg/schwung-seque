@@ -189,7 +189,7 @@ Moono is a Moog-style mono synth that lives inside seque: no cables, MIDI or Sch
 | --- | --- |
 | PLAY | The everyday controls: cutoff, resonance, envelope amount, glide, drive, level |
 | ENV | The amp and filter envelopes |
-| OSC | Two oscillators, the sub and noise |
+| OSC | Two oscillators (Saw, Square, Pulse, Tri, Shark; Osc 2 also Narrow, a thin pulse), the sub and noise. **Shift + knob 2: filter FM**, Osc 2 moving the cutoff at audio rate (growls in tune, clangs out of it; works with Osc 2 silent) |
 | MOD | The LFO (slow sweeps up to audio rate), vibrato, and LFO> / MOD> |
 | DELAY | A stereo delay |
 | MACRO | Velocity and pressure, plus knobs you assign yourself |
@@ -197,7 +197,9 @@ Moono is a Moog-style mono synth that lives inside seque: no cables, MIDI or Sch
 - **Touch a knob** to see its value. **Shift + turn** reaches a second control on some knobs. **Delete + touch** resets one.
 - **LFO>** and **MOD>** send the LFO, or the mod wheel / pressure, to a control you pick: turn for how much, Shift + turn to choose where.
 
-**MENU (jog click).** **Settings** comes first (LFO polarity, mod source, Mono / Duo / Para voicing, legato, resets, quality), then the presets. Jog to one and click to load it. **+ NEW** at the end saves your sound as a new preset; **Shift + click** saves over one of yours.
+**MENU (jog click).** **Settings** comes first (LFO polarity, mod source, Mono / Duo / Para voicing, legato, resets, **Filter**: Clean or Grit, quality), then the presets. Jog to one and click to load it. **+ NEW** at the end saves your sound as a new preset; **Shift + click** saves over one of yours.
+
+**Filter: Grit or Clean.** Grit (the default) saturates every stage of the filter, so it growls when pushed: Drive, basses, leads. Clean saturates only at the filter's input, so resonance rings pure: plucks, pads, whistling resonance (Long Pluck, Slow Pad, Duo Lead and Para Keys use it). It's saved with the sound; sounds saved before seque 0.6.2 keep Clean, as they were made.
 
 **Per-step values.** Hold steps and turn a Moono knob to give just those steps their own value. Or, while recording, hold a knob as it plays to write it into every step it passes. Automated controls are underlined. Delete + touch a knob clears its automation.
 

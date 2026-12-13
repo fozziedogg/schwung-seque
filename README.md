@@ -58,8 +58,10 @@ Open it from Schwung's Tools menu. Projects are saved in `/data/UserData/schwung
 Set a track's Output to **MOONO** (Track settings: Shift + Note/Session) and seque plays the synth
 itself, every step on its sample. Up to two MOONO tracks at once.
 
-- **Sound:** two oscillators, a sub and white / pink noise into a ladder filter with drive;
-  separate amp and filter envelopes; an LFO up to audio rate; a stereo delay; Mono, Duo or Para
+- **Sound:** two oscillators (saw, square, pulse, triangle and the Minimoog's sharktooth; Osc 2
+  also a narrow pulse), a sub and white / pink noise into a ladder filter with drive (Grit or
+  Clean); filter FM from Osc 2; separate amp and filter envelopes; an LFO up to audio rate; Age,
+  from gentle drift to a synth that badly needs servicing; a stereo delay; Mono, Duo or Para
   voicing.
 - **Its own screen:** press **Sample** on a MOONO track for its pages (PLAY, ENV, OSC, MOD, DELAY,
   MACRO). Pads, steps and transport stay seque's.

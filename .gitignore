@@ -20,3 +20,9 @@ moono/build/
 moono/renders-delay/
 moono/renders-presets/
 moono/*.wav
+moono/renders-ab/
+moono/renders-osc/
+moono/renders-osc2/
+moono/renders-age/
+moono/renders-ffm/
+moono/renders-loop/

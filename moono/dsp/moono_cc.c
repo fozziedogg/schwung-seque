@@ -10,10 +10,10 @@ const moono_cc_t MOONO_CCS[] = {
     {  18, "osc2_tune", MP_OSC2_TUNE, MOONO_CC_SEMIS },
     {  19, "sub_lvl", MP_SUB_LVL, MOONO_CC_DIAL },
     {  20, "drive", MP_DRIVE, MOONO_CC_DIAL },
-    {  21, "osc1_wave", MP_OSC1_WAVE, MOONO_CC_ENUM },
+    {  21, "osc1_wave", MP_OSC1_WAVE, MOONO_CC_WAVE },
     {  22, "osc1_lvl", MP_OSC1_LVL, MOONO_CC_DIAL },
     {  23, "pw", MP_PW, MOONO_CC_DIAL },
-    {  24, "osc2_wave", MP_OSC2_WAVE, MOONO_CC_ENUM },
+    {  24, "osc2_wave", MP_OSC2_WAVE, MOONO_CC_WAVE },
     {  25, "osc2_lvl", MP_OSC2_LVL, MOONO_CC_DIAL },
     {  26, "noise_lvl", MP_NOISE_LVL, MOONO_CC_DIAL },
     {  27, "a_attack", MP_A_ATTACK, MOONO_CC_DIAL },
@@ -38,6 +38,8 @@ const moono_cc_t MOONO_CCS[] = {
     { 104, "age", MP_AGE, MOONO_CC_DIAL },
     { 105, "level", MP_LEVEL, MOONO_CC_DIAL },
     { 106, "quality", MP_OVERSAMPLE, MOONO_CC_QUALITY },
+    {  54, "filter", MP_FILTER, MOONO_CC_FILTER },
+    {  55, "osc2_ffm", MP_OSC2_FFM, MOONO_CC_DIAL },        /* Clean (Pair) / Grit (Stages) */
     { 107, "keytrack", MP_KEYTRACK, MOONO_CC_DIAL },
     { 108, "bass_comp", MP_BASS_COMP, MOONO_CC_DIAL },
     { 109, "legato", MP_LEGATO, MOONO_CC_ENUM },
@@ -92,6 +94,11 @@ float moono_cc_value(const moono_cc_t *c, int v) {
         return (float)(v * n / 128);
     }
     case MOONO_CC_QUALITY: return v >= 64 ? 2.0f : 1.0f;      /* Normal 2x, High 4x */
+    case MOONO_CC_WAVE: {                                     /* in the knob's order */
+        int n = 1; moono_wave_order(c->id, &n);
+        return (float)moono_wave_to_engine(c->id, v * n / 128);
+    }
+    case MOONO_CC_FILTER:  return v >= 64 ? (float)FILTER_STAGES : (float)FILTER_PAIR;   /* Clean, Grit */
     default: return v / 127.0f;
     }
 }

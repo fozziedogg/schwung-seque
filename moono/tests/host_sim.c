@@ -57,9 +57,9 @@ static int render(void *in, int blocks, int *clipped) {
 static const char *KEYS[] = { "cutoff", "emphasis", "contour", "drive", "glide", "osc2_tune", "osc1_wave", "osc2_wave",
     "pw", "osc1_lvl", "osc2_lvl", "sub_lvl", "noise_lvl", "bass_comp", "level", "f_attack", "f_decay",
     "f_sustain", "f_release", "a_attack", "a_decay", "a_sustain", "a_release", "keytrack", "vel_filt", "vel_amp",
-    "legato", "env_reset", "f_reset", "age", "quality", "lfo_rate", "lfo_wave", "lfo_pitch", "lfo_filt", "lfo_fade",
+    "legato", "env_reset", "f_reset", "age", "quality", "filter", "lfo_rate", "lfo_wave", "lfo_pitch", "lfo_filt", "lfo_fade",
     "lfo_sync", "lfo_trig", "lfo_amt", "lfo_dest", "mod_amt", "mod_dest", "mod_src", "press_filt", "a_dshape", "f_dshape", "sub_wave", "noise_pink", "osc_sync", "osc2_lo", "lfo_pol", "f_invert", "pitch",
-    "dly_time", "dly_sync", "dly_fdbk", "dly_tone", "dly_space", "dly_ping", "dly_mix", "dly_mode", "osc_reset", "voice" };
+    "dly_time", "dly_sync", "dly_fdbk", "dly_tone", "dly_space", "dly_ping", "dly_mix", "dly_mode", "osc_reset", "voice", "osc2_ffm" };
 #define NKEYS ((int)(sizeof KEYS / sizeof KEYS[0]))
 
 
@@ -139,20 +139,68 @@ int main(int argc, char **argv) {
         const char *k = KEYS[i];
         const char *before = get(in, k);
         CHECK(before != NULL, "get %s", k);
-        const char *v = strstr(k, "wave") ? "2" : !strcmp(k, "legato") || !strcmp(k, "env_reset") || !strcmp(k, "f_reset") || !strcmp(k, "quality") || !strcmp(k, "mod_ctrl") || !strcmp(k, "lfo_sync") || !strcmp(k, "lfo_trig") || !strcmp(k, "noise_pink") || !strcmp(k, "osc_sync") || !strcmp(k, "osc2_lo") || !strcmp(k, "lfo_pol") || !strcmp(k, "f_invert") || !strcmp(k, "dly_sync") || !strcmp(k, "dly_ping") || !strcmp(k, "dly_mode") || !strcmp(k, "osc_reset") || !strcmp(k, "voice") || !strcmp(k, "lfo_dest") || !strcmp(k, "mod_dest") || !strcmp(k, "mod_src") ? "1"
+        const char *v = strstr(k, "wave") ? "2" : !strcmp(k, "legato") || !strcmp(k, "env_reset") || !strcmp(k, "f_reset") || !strcmp(k, "quality") || !strcmp(k, "filter") || !strcmp(k, "mod_ctrl") || !strcmp(k, "lfo_sync") || !strcmp(k, "lfo_trig") || !strcmp(k, "noise_pink") || !strcmp(k, "osc_sync") || !strcmp(k, "osc2_lo") || !strcmp(k, "lfo_pol") || !strcmp(k, "f_invert") || !strcmp(k, "dly_sync") || !strcmp(k, "dly_ping") || !strcmp(k, "dly_mode") || !strcmp(k, "osc_reset") || !strcmp(k, "voice") || !strcmp(k, "lfo_dest") || !strcmp(k, "mod_dest") || !strcmp(k, "mod_src") ? "1"
                       : !strcmp(k, "lfo_fade") ? "-2.500" : !strcmp(k, "osc2_tune") ? "-7.030" : "3.700";
         api->set_param(in, k, v);
         const char *after = get(in, k);
         CHECK(after && fabs(atof(after) - atof(v)) < 0.002, "%s: wrote %s, read %s", k, v, after ? after : "(null)");
     }
     api->set_param(in, "osc1_wave", "Square");
-    CHECK(!strcmp(get(in, "osc1_wave"), "2"), "enum by name");
+    CHECK(!strcmp(get(in, "osc1_wave"), "1"), "enum by name (the knob's order: Saw Square Pulse Tri Shark)");
+    /* the waves: the knob steps Saw Square Pulse (Narrow) Tri Shark, the sound keeps the engine's index */
+    api->set_param(in, "osc1_wave", "3");
+    CHECK(strstr(get(in, "state"), ";osc1_wave=0;") != NULL, "osc 1 knob 3 = Tri, stored as 0");
+    api->set_param(in, "osc2_wave", "3");
+    CHECK(strstr(get(in, "state"), ";osc2_wave=5;") != NULL, "osc 2 knob 3 = Narrow, stored as 5");
+    api->set_param(in, "osc2_wave", "Shark");
+    CHECK(!strcmp(get(in, "osc2_wave"), "5"), "Shark: osc 2's last");
+    api->set_param(in, "osc1_wave", "Narrow");
+    CHECK(!strcmp(get(in, "osc1_wave"), "2"), "osc 1 has no Narrow: it reads as Pulse");
+    {
+        const char *cp = get(in, "chain_params"); int k = cp ? 1 : 0;
+        CHECK(k > 0 && strstr(cp, "[\"Saw\",\"Square\",\"Pulse\",\"Tri\",\"Shark\"]") != NULL, "osc 1's options in the knob's order");
+        CHECK(k > 0 && strstr(cp, "[\"Saw\",\"Square\",\"Pulse\",\"Narrow\",\"Tri\",\"Shark\"]") != NULL, "osc 2's options in the knob's order");
+    }
+    api->set_param(in, "osc1_wave", "Square");
     api->set_param(in, "quality", "Normal");
     CHECK(!strcmp(get(in, "quality"), "0"), "quality by name");
+    /* Filter: Clean (Pair) / Grit (Stages), a sound's: by name, in the state, Clean for a new sound */
+    api->set_param(in, "filter", "Grit");
+    CHECK(!strcmp(get(in, "filter"), "1"), "filter by name");
+    CHECK(strstr(get(in, "state"), ";filter=2"), "filter in the state");
+    api->set_param(in, "filter", "Clean");
+    CHECK(strstr(get(in, "state"), ";filter=1"), "Clean in the state");
+    api->set_param(in, "filter", "default");
+    CHECK(!strcmp(get(in, "filter"), "1"), "filter default: Grit");
+    {
+        void *f2 = api->create_instance(".", NULL);
+        api->set_param(f2, "state", "moono=5;filter=2");
+        CHECK(!strcmp(get(f2, "filter"), "1"), "a state's Grit restores");
+        api->set_param(f2, "state", "moono=5;cutoff=.5");
+        CHECK(!strcmp(get(f2, "filter"), "0"), "a sound from before version 6: Clean, as it was made");
+        api->set_param(f2, "state", "cutoff=.5");
+        CHECK(!strcmp(get(f2, "filter"), "0"), "a sound with no version: Clean");
+        api->set_param(f2, "state", "moono=6;cutoff=.5");
+        CHECK(!strcmp(get(f2, "filter"), "1"), "a version 6 sound without it: Grit");
+        api->set_param(f2, "state", "moono=6;filter=0");
+        CHECK(!strcmp(get(f2, "filter"), "0"), "Linear in a state: Clean");
+        api->set_param(f2, "preset", "0");
+        CHECK(!strcmp(get(f2, "filter"), "1"), "Init: Grit");
+        api->set_param(f2, "preset", "2");
+        CHECK(!strcmp(get(f2, "filter"), "1"), "Round Bass: Grit");
+        api->set_param(f2, "preset", "3");
+        CHECK(!strcmp(get(f2, "filter"), "1"), "Glide Lead: Grit");
+        api->set_param(f2, "preset", "1");
+        CHECK(!strcmp(get(f2, "filter"), "0"), "Long Pluck: Clean");
+        api->set_param(f2, "preset", "4");
+        CHECK(!strcmp(get(f2, "filter"), "0"), "Slow Pad: Clean");
+        api->destroy_instance(f2);
+    }
+    api->set_param(in, "filter", "Grit");
 
     /* state round trip: a new instance restored from the state is the same sound */
     const char *st = get(in, "state");
-    CHECK(st && strstr(st, "moono=5"), "state");
+    CHECK(st && strstr(st, "moono=6"), "state");
     char saved[4096];
     snprintf(saved, sizeof saved, "%s", st);
     void *in2 = api->create_instance("/tmp", NULL);
@@ -320,7 +368,7 @@ int main(int argc, char **argv) {
         CHECK(fabs(atof(get(in, "f_release"))) < 0.001, "old f_release 0.1 (1.3 ms) -> the 5 ms floor, %s", get(in, "f_release"));
         api->set_param(in, "state", "moono=2;a_decay=0.5");
         CHECK(fabs(atof(get(in, "a_decay")) - 5.0) < 0.01, "a version 2 state is taken as is: %s", get(in, "a_decay"));
-        CHECK(strstr(get(in, "state"), "moono=5;") != NULL, "states are written as version 5");
+        CHECK(strstr(get(in, "state"), "moono=6;") != NULL, "states are written as version 6");
         api->set_param(in, "state", "moono=2;a_dshape=0.25");   /* an older state's shape: turned the other way */
         CHECK(fabs(atof(get(in, "a_dshape")) - 7.5) < 0.01, "old a_dshape 0.25 -> %s", get(in, "a_dshape"));
         api->set_param(in, "state", "moono=2;a_decay=0.5");
