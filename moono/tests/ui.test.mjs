@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { PAGES, PARAMS, MACRO_PAGE, ASSIGNABLE, SETTINGS, range, valueText, cellText, wire } from "../ui/pages.mjs";
 import { createController } from "../ui/controller.mjs";
-import { draw, FONT_MID, FONT_BIG, FONT_DEFAULT } from "../ui/screen.mjs";
+import { draw, enumStrip, FONT_MID, FONT_BIG, FONT_DEFAULT } from "../ui/screen.mjs";
 import { createDisplay } from "../tools/screen/gfx.mjs";
 import { fakeMacros } from "../tools/screen/factory.mjs";
 const PG = (id) => PAGES.findIndex((p) => p.id === id);   /* a page by name, wherever it sits */
@@ -426,4 +426,33 @@ test("presets saved on the device: Shift + jog click saves over the one highligh
     ctl.jogClick(); go(-9); go(1); ctl.setShift(true); ctl.jogClick(); ctl.setShift(false);
     assert.equal(file.over[0], undefined);
     assert.match(toasts.pop(), /FACTORY PRESET/);
+});
+
+test("a choice's options fit the screen: short names, else a window round the selected one with < >", () => {
+    const fakeG = { text_width: (t) => 6 * String(t).length };            /* a font about as wide as the real one */
+    const real = existsSync("build/fonts/tamzen-20.png") ? createDisplay("build/fonts") : null;
+    if (real) real.set_font(FONT_DEFAULT);
+    const enums = Object.keys(PARAMS).filter((k) => PARAMS[k].kind === "enum");
+    assert.ok(enums.includes("sub_wave") && enums.includes("lfo_dest"));
+    for (const g of [fakeG, real].filter(Boolean)) for (const k of enums) {
+        const prm = PARAMS[k];
+        for (let sel = 0; sel < prm.opts.length; sel++) {
+            const strip = enumStrip(g, prm, sel);
+            const chosen = strip.filter((it) => it.sel);
+            assert.equal(chosen.length, 1, `${k} ${sel}: the selected one shows`);
+            for (const it of strip) assert.ok(it.x >= 0 && it.x + it.w <= 128, `${k} ${sel}: ${it.text} at ${it.x}+${it.w} runs off`);
+            for (let i = 1; i < strip.length; i++) assert.ok(strip[i].x >= strip[i - 1].x + strip[i - 1].w, `${k} ${sel}: overlap`);
+        }
+    }
+    /* the sub wave: by its short names, scrolling (six don't fit): from the start, more to the right;
+     * at the end, more to the left */
+    const sw = enumStrip(fakeG, PARAMS.sub_wave, 0).map((it) => it.text);
+    assert.equal(sw[0], "SQ-1"); assert.equal(sw.at(-1), ">");
+    const se = enumStrip(fakeG, PARAMS.sub_wave, 5).map((it) => it.text);
+    assert.equal(se[0], "<"); assert.equal(se.at(-1), "TRI-2");
+    const two = enumStrip(fakeG, PARAMS.legato, 1).map((it) => it.text);
+    assert.ok(!two.includes("<") && !two.includes(">"), "a short list: as before, all of it");
+    /* the LFO> destinations: a window that scrolls, marked */
+    const last = enumStrip(fakeG, PARAMS.lfo_dest, PARAMS.lfo_dest.opts.length - 1).map((it) => it.text);
+    assert.equal(last[0], "<"); assert.notEqual(last.at(-1), ">");
 });

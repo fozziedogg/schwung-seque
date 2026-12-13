@@ -4,9 +4,9 @@ import { DEVICES, GENERIC, deviceOf, paramOf, deviceSlots, stepParam, validDevic
 
 const SYNTH = { name: "My Synth", params: [["cut", "Cutoff", 74], ["RES", "RESONANCE", 71], ["MAC1", "MACRO 1", 46, 15]], knobs: ["CUT", "MAC1"] };
 
-test("GENERIC only, out of the box: plain CC numbers; stepping stops at the ends", () => {
+test("GENERIC and MOONO, out of the box: plain CC numbers; stepping stops at the ends", () => {
     setDevices([]);
-    assert.deepEqual(DEVICES.map((d) => d.id), ["generic"]);
+    assert.deepEqual(DEVICES.map((d) => d.id), ["generic", "moono"]);
     assert.equal(paramOf("generic", 74).short, "CC74");
     assert.equal(paramOf("nope", 5).name, "CC 5", "an unknown device: GENERIC");
     assert.equal(stepParam("generic", 74, -1, 1).cc, 75);
@@ -20,7 +20,7 @@ test("a device from devices.json: names cleaned, channel 1-16 kept as 0-15, knob
     assert.deepEqual(d.params.map((x) => [x.short, x.name, x.cc, x.ch]), [["CUT", "CUTOFF", 74, -1], ["RES", "RESONANCE", 71, -1], ["MAC1", "MACRO 1", 46, 14]]);
     assert.deepEqual(d.knobs, ["CUT", "MAC1", "RES", "RES", "RES", "RES", "RES", "RES"]);
     setDevices([d]);
-    assert.deepEqual(DEVICES.map((x) => x.name), ["GENERIC", "MY SYNTH"]);
+    assert.deepEqual(DEVICES.map((x) => x.name), ["GENERIC", "MOONO", "MY SYNTH"]);
     assert.equal(paramOf("mysynth", 46, 14).name, "MACRO 1");
     assert.equal(deviceSlots("mysynth")[1].ch, 14);
     setDevices([]);
@@ -46,4 +46,16 @@ test("on: \"move\" marks a device for a Move track's slot (a Schwung synth); any
     assert.equal(validDevice(SYNTH).on, "usb", "the default");
     assert.equal(validDevice({ ...SYNTH, on: "MOVE!" }).on, "usb", "only \"move\" counts");
     assert.equal(GENERIC.on, "usb");
+});
+
+test("MOONO is built in (made from moono/), offered for MOVE tracks; a devices.json MOONO replaces it", () => {
+    setDevices([]);
+    const m = deviceOf("moono");
+    assert.equal(m.id, "moono"); assert.equal(m.on, "move");
+    assert.ok(m.params.length > 60, `${m.params.length} parameters`);
+    assert.ok(m.params.some((x) => x.name === "CUTOFF") && m.params.some((x) => x.name === "MOD WHEEL" && x.cc === 1));
+    setDevices(deviceList(JSON.stringify({ devices: [{ name: "MOONO", id: "moono", on: "move", params: [["ZZ", "MINE", 3]] }] })));
+    assert.equal(DEVICES.filter((d) => d.id === "moono").length, 1);
+    assert.equal(deviceOf("moono").params[0].name, "MINE");
+    setDevices([]);
 });

@@ -14,4 +14,7 @@ for f in pages controller screen graphs leds macros; do
     sed -E 's#from "\./(pages|controller|screen|graphs|leds|macros)\.mjs"#from "./moono_\1.mjs"#g' \
         "$M/ui/$f.mjs" > "$ROOT/src/lib/moono_$f.mjs"
 done
-echo "== Moono (engine, plugin, screen) copied from moono/"
+# its device profile (CC knobs and the LFO's CC by name on a MOONO track), built into seque beside GENERIC
+{ printf '/* made by scripts/sync_moono.sh from moono/tools/seque_device.mjs: edit moono/ */\nexport const MOONO_DEVICE = '
+  node "$M/tools/seque_device.mjs"; printf ';\n'; } > "$ROOT/src/lib/moono_device.mjs"
+echo "== Moono (engine, plugin, screen, device) copied from moono/"

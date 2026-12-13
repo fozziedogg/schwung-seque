@@ -151,14 +151,11 @@ function knobOverlay(g, ctl) {
     centre(g, text, 24);
     g.set_font(FONT_DEFAULT);
     if (prm.kind === "enum") {
-        const opts = prm.opts.map((o) => o.toUpperCase()), gap = 6;
-        const widths = opts.map((o) => g.text_width(o));
-        let x = Math.floor((128 - (widths.reduce((a, b) => a + b, 0) + gap * (opts.length - 1))) / 2);
-        opts.forEach((o, k) => {
-            if (k === Math.round(v)) { g.fill_rect(x - 1, 53, widths[k] + 2, 9, 1); g.print(x, 54, o, 0); }
-            else g.print(x, 54, o, 1);
-            x += widths[k] + gap;
-        });
+        const strip = enumStrip(g, prm, Math.round(v));
+        for (const it of strip) {
+            if (it.sel) { g.fill_rect(it.x - 1, 53, it.w + 2, 9, 1); g.print(it.x, 54, it.text, 0); }
+            else g.print(it.x, 54, it.text, 1);
+        }
         return;
     }
     /* Seque's bar: an outline, filled from the left, or from the middle for a bipolar control */
@@ -231,4 +228,39 @@ export function draw(g, ctl) {
     else { topLine(g, st); middle(g, ctl); knobLabels(g, ctl); }
     g.set_font(FONT_DEFAULT);          /* the font is shared with Schwung's own screens */
     st.dirty = false;
+}
+
+/* An enum's choices along the bottom, the selected one inverted. Too wide for the screen: the short
+ * names (the knob cells), and if those don't fit either, a window round the selected one, scrolling
+ * as it moves, with < > where more lie off the edge. Returns [{ x, w, text, sel }]. */
+export function enumStrip(g, prm, sel, width = 128) {
+    const n = prm.opts.length, gap = 6, mark = 6;
+    const fits = (ws) => ws.reduce((a, b) => a + b, 0) + gap * (ws.length - 1) <= width - 4;
+    let texts = prm.opts.map((o) => o.toUpperCase());
+    let ws = texts.map((t) => g.text_width(t));
+    if (!fits(ws) && prm.cell) {
+        const short = prm.opts.map((_, k) => String(prm.cell(k)).toUpperCase());
+        const sw = short.map((t) => g.text_width(t));
+        if (fits(sw) || sw.reduce((a, b) => a + b, 0) < ws.reduce((a, b) => a + b, 0)) { texts = short; ws = sw; }
+    }
+    let lo = 0, hi = n - 1;
+    if (!fits(ws)) {                        /* a window: grow round the selected one while it fits */
+        const room = width - 4 - 2 * (mark + gap);
+        const span = (a, b) => ws.slice(a, b + 1).reduce((x, y) => x + y, 0) + gap * (b - a);
+        lo = hi = Math.max(0, Math.min(n - 1, sel));
+        for (let grew = true; grew;) {
+            grew = false;
+            if (hi < n - 1 && span(lo, hi + 1) <= room) { hi++; grew = true; }
+            if (lo > 0 && span(lo - 1, hi) <= room) { lo--; grew = true; }
+        }
+    }
+    const items = [];
+    for (let k = lo; k <= hi; k++) items.push({ w: ws[k], text: texts[k], sel: k === sel });
+    const total = items.reduce((a, it) => a + it.w, 0) + gap * (items.length - 1);
+    let x = Math.floor((width - total) / 2);
+    const out = [];
+    if (lo > 0) out.push({ x: 1, w: g.text_width("<"), text: "<", sel: false });
+    for (const it of items) { out.push({ ...it, x }); x += it.w + gap; }
+    if (hi < n - 1) out.push({ x: width - 1 - g.text_width(">"), w: g.text_width(">"), text: ">", sel: false });
+    return out;
 }

@@ -4,7 +4,8 @@
  * that device's favourites. Per track (Track settings: Device). Pure,
  * unit-tested.
  *
- * seque ships one, GENERIC (plain CC numbers). Your own come from
+ * seque ships GENERIC (plain CC numbers) and MOONO (its built-in synth, made
+ * from moono/ by scripts/sync_moono.sh). Your own come from
  * devices.json beside the projects on the Move (/data/UserData/schwung/seque),
  * written by hand or checked with scripts/devices.mjs:
  *
@@ -26,6 +27,8 @@
  * Anything that doesn't make sense is skipped, never an error.
  */
 
+import { MOONO_DEVICE } from "./moono_device.mjs";
+
 const p = (short, name, cc, ch) => (ch === undefined ? { short, name, cc, ch: -1 } : { short, name, cc, ch });
 
 export const DEVICE_FILE = "devices.json";
@@ -38,7 +41,9 @@ export const DRUM_MAP_MAX = 16;              /* drums a device (a drum track's 1
 const GENERIC_PARAMS = Array.from({ length: 128 }, (_, n) => p(n < 100 ? "CC" + n : "C" + n, "CC " + n, n));
 export const GENERIC = { id: "generic", name: "GENERIC", params: GENERIC_PARAMS, knobs: ["CC74", "CC71", "CC73", "CC72", "CC7", "CC10", "CC91", "CC93"], drums: [], on: "usb" };
 
-/* The list to choose from: GENERIC, then devices.json's (setDevices). A live binding: importers see the new list. */
+/* Built in after GENERIC: MOONO (a devices.json entry with its id replaces it). Set below, once validDevice exists. */
+let BUILTIN = [];
+/* The list to choose from: GENERIC, the built-in ones, then devices.json's (setDevices). A live binding: importers see the new list. */
 export let DEVICES = [GENERIC];
 
 const clean = (s, n) => String(s).toUpperCase().replace(/[^ -~]/g, "").trim().slice(0, n);
@@ -96,7 +101,12 @@ export function deviceList(text) {
 }
 
 /* The list to choose from: GENERIC and these. */
-export function setDevices(list) { DEVICES = [GENERIC, ...(list || [])]; }
+export function setDevices(list) {
+    const mine = list || [];
+    DEVICES = [GENERIC, ...BUILTIN.filter((b) => !mine.some((d) => d.id === b.id)), ...mine];
+}
+BUILTIN = [validDevice(MOONO_DEVICE)].filter(Boolean);
+setDevices([]);
 
 export function deviceOf(id) { return DEVICES.find((d) => d.id === id) || GENERIC; }
 

@@ -1,7 +1,7 @@
 # seque
 
 ***DEC 12 2026 update
-Have added a lot of changes here and sorry old projects won't load I suspect.  Main improvements are improved Chord layout (with momentary pad switches for different chord types), and Moono - my attempt to vibe code a nice simple but nice sounding monosynth with stereo delay.  So it's like a synth that comes with Seque and you assign a track to it (two instances max).  Lots of UI and control improvements.  If you are enjoying this please let me know. - Matt
+Have added a lot of changes here and sorry old projects won't load I suspect.  Main improvements are improved Chord layout (with momentary pad switches for different chord types), and Moono - my attempt to vibe code a nice simple Moog-like monosynth with stereo delay.  So it's like a synth that comes with Seque and you assign a track to it (two instances max).  Lots of UI and control improvements.  If you are enjoying this please let me know. - Matt
 
 
 A 16-track MIDI step sequencer for [Ableton Move](https://www.ableton.com/move/), running as a
@@ -63,7 +63,8 @@ Open it from Schwung's Tools menu. Projects are saved in `/data/UserData/schwung
 
 ## Your gear: `devices.json`
 
-seque comes with one device profile, **GENERIC** (plain CC numbers). Add your own gear in a
+seque comes with two device profiles: **GENERIC** (plain CC numbers) and **MOONO** (its built-in
+synth, by name). Add your own gear in a
 `devices.json` beside the projects, `/data/UserData/schwung/seque/devices.json`:
 
 ```json
@@ -106,8 +107,7 @@ will use and what it skips), copy it to the Move, e.g.
 `scp devices.json ableton@move.local:/data/UserData/schwung/seque/`, and reopen seque. Pick the
 device in Track settings (Shift + Note/Session) > Device.
 
-A Schwung synth in a Move track's slot can be a device too (Moono's is made by its
-`tools/seque_device.mjs`; mark it `"on": "move"`): set the track's Output to a MOVE track, then Device to it, and the CC knobs and
+A Schwung synth in a Move track's slot can be a device too (mark it `"on": "move"`): set the track's Output to a MOVE track, then Device to it, and the CC knobs and
 the LFO's CC play its parameters by name.
 
 ## Your grooves: `grooves.json`
