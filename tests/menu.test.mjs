@@ -92,3 +92,23 @@ test("a page with one setting opens ready to change it; click or Back closes it"
     m.toggle(page); m.back();
     assert.ok(!m.open, "Back: closed in one press");
 });
+
+test("the cursor stays on its row when a change shows or hides rows above it", () => {
+    const m = createMenu();
+    let drum = false, dev = 0;
+    const page = { id: "t", title: "T", items: [
+        { label: "Drum only", visible: () => drum, get: () => 0, set() {}, options: ["A"] },
+        { label: "Output", get: () => 0, set() {}, options: ["USB", "MOVE"] },
+        { label: "Device", get: () => dev, set: (v) => { dev = v; drum = v === 2; }, options: ["MEL", "MOONO", "DRM"] },
+        { label: "After", get: () => 0, set() {}, options: ["A"] },
+    ] };
+    m.toggle(page);
+    m.jog(1);
+    assert.equal(m.rows()[m.cursor].label, "Device");
+    m.click(); m.jog(1); m.jog(1);                       /* to DRM: "Drum only" appears above */
+    assert.equal(dev, 2);
+    assert.equal(m.rows()[m.cursor].label, "Device", "still on Device");
+    m.jog(-1);                                           /* back to MOONO: it goes again */
+    assert.equal(dev, 1);
+    assert.equal(m.rows()[m.cursor].label, "Device");
+});

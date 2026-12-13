@@ -7,6 +7,10 @@
  *  2. Arp end to end: the UI's arp command, pads pressed, the transport
  *     stopped: notes come one at a time at the arp speed, not as a chord.
  */
+#include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846   /* glibc hides it under -std=c11 */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,6 +438,47 @@ static void test_recev_layout(void) {
     CHECK(recev_b(37, 1, 64, 1, 100) == 2474212u);
 }
 
+/* Chords' HOLD: a chord let go keeps sounding until the next chord pad (or
+ * HOLD off); RHYTHM: a roll pad repeats its whole chord on the grid. */
+static void test_chord_hold_and_rhythm(void) {
+    void *s = fresh();
+    static int16_t buf[256];
+    api->set_param(s, "cmd", "1|src 1;bpm 1200;pads 0 0;pchd 0 48 52 55;pchd 1 50 53 57;pchd 24;phold 1");
+    const uint8_t on0[3] = { 0x90, 68, 100 }, off0[3] = { 0x80, 68, 0 }, on1[3] = { 0x90, 69, 100 }, off1[3] = { 0x80, 69, 0 };
+    const uint8_t onc[3] = { 0x90, 68 + 24, 100 }, offc[3] = { 0x80, 68 + 24, 0 };
+    for (blk = 0; blk < 3; blk++) api->render_block(s, buf, 128);
+    api->on_midi(s, on0, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    api->on_midi(s, off0, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    for (; blk < 6; blk++) api->render_block(s, buf, 128);
+    CHECK(stat_of(s, "open") == 3);                      /* let go: still sounding */
+    api->on_midi(s, onc, 3, MOVE_MIDI_SOURCE_INTERNAL);  /* a silent pad (a colour button) doesn't end it */
+    api->on_midi(s, offc, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    for (; blk < 9; blk++) api->render_block(s, buf, 128);
+    CHECK(stat_of(s, "open") == 3);
+    ons = 0;
+    api->on_midi(s, on1, 3, MOVE_MIDI_SOURCE_INTERNAL);  /* the next chord takes over */
+    api->on_midi(s, off1, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    for (; blk < 12; blk++) api->render_block(s, buf, 128);
+    CHECK(ons == 3 && on_note[0] == 50);
+    CHECK(stat_of(s, "open") == 3);
+    api->set_param(s, "cmd", "2|phold 0");               /* HOLD off: it stops */
+    for (; blk < 15; blk++) api->render_block(s, buf, 128);
+    CHECK(stat_of(s, "open") == 0);
+    /* RHYTHM: pad 0 rolls its chord every 1/32 while held */
+    api->set_param(s, "cmd", "3|prol 0 3;play 1");
+    long t = 0;
+    RUN_TO(44100 - 100);
+    ons = 0;
+    api->on_midi(s, on0, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    RUN_TO(44100 + 11025 - 300);                          /* a beat at 120: 8 hits of 1/32 */
+    api->on_midi(s, off0, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    RUN_TO(44100 + 22050);
+    int c[3] = { 0, 0, 0 };
+    for (int i = 0; i < ons; i++) { if (on_note[i] == 48) c[0]++; if (on_note[i] == 52) c[1]++; if (on_note[i] == 55) c[2]++; }
+    CHECK(c[0] == 4 && c[1] == 4 && c[2] == 4);
+    api->destroy_instance(s);
+}
+
 /* Drum's right pads: a velocity pad plays (and records) at its level; a
  * roll pad, held while playing, rolls its drum on the grid, and recording
  * writes each hit with one shared id (the UI stacks them as ratchets). */
@@ -485,8 +530,163 @@ static void test_drum_pads(void) {
     api->destroy_instance(s);
 }
 
+/* A MOONO track's Delay and LFO Sync follow seque's tempo, not the Move's: seque at 90 on its own
+ * clock while the Move says 120; following, the Move's. Its beat: none stopped, seque's playing. */
+static void test_moono_tempo(void) {
+    void *s = fresh();
+    char b[64]; float bpm_seen = 0; double beat = 0;
+    host_bpm_now = 120.0f;
+    api->set_param(s, "cmd", "1|ping 1;src 1;bpm 900");
+    for (int i = 0; i < 4; i++) { int16_t out[256]; api->render_block(s, out, 128); }
+    api->get_param(s, "moono_tempo", b, sizeof b); sscanf(b, "%f %lf", &bpm_seen, &beat);
+    CHECK(fabsf(bpm_seen - 90.0f) < 0.01f);
+    CHECK(beat < 0.0);
+    api->set_param(s, "cmd", "2|play 1");
+    for (int i = 0; i < 400; i++) { int16_t out[256]; api->render_block(s, out, 128); }   /* ~1.16 s: ~1.7 beats at 90 */
+    api->get_param(s, "moono_tempo", b, sizeof b); sscanf(b, "%f %lf", &bpm_seen, &beat);
+    CHECK(beat > 1.4 && beat < 2.0);
+    api->set_param(s, "cmd", "3|play 0;src 0");
+    for (int i = 0; i < 4; i++) { int16_t out[256]; api->render_block(s, out, 128); }
+    api->get_param(s, "moono_tempo", b, sizeof b); sscanf(b, "%f %lf", &bpm_seen, &beat);
+    CHECK(fabsf(bpm_seen - 120.0f) < 0.01f);
+    fprintf(stderr, "moono tempo: own clock 90 -> %s\n", b);
+    api->destroy_instance(s);
+}
+
+/* A pad's pressure reaches the pads' MOONO track: with Pressure > Filter up, pressing harder
+ * opens its filter (brighter), and with no pressure it stays as struck */
+static double brightness(int press) {
+    void *s = fresh();
+    api->set_param(s, "cmd", "1|rout 2 4;pads 2 36");
+    api->set_param(s, "mno:2:cutoff", "1.5"); api->set_param(s, "mno:2:press_filt", "10");
+    api->set_param(s, "mno:2:a_sustain", "10"); api->set_param(s, "mno:2:dly_mix", "0");
+    int16_t out[256];
+    for (int i = 0; i < 4; i++) api->render_block(s, out, 128);
+    const uint8_t on[3] = { 0x90, 68, 100 }, at[3] = { 0xA0, 68, (uint8_t)(press > 0 ? press : 0) };   /* the first pad */
+    api->on_midi(s, on, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    double hf = 0, e = 0;
+    for (int b = 0; b < 300; b++) {
+        if (b == 20 && press > 0) api->on_midi(s, at, 3, MOVE_MIDI_SOURCE_INTERNAL);
+        if (b == 20 && press < 0) api->set_param(s, "cmd", "2|mpr 2 127");   /* the UI's copy (no pressure came here) */
+        api->render_block(s, out, 128);
+        if (b >= 150) for (int k = 2; k < 128; k++) { double d = out[2 * k] - out[2 * k - 2]; hf += d * d; e += (double)out[2 * k] * out[2 * k]; }
+    }
+    api->destroy_instance(s);
+    return e > 0 ? hf / e : 0;
+}
+static void test_moono_pressure(void) {
+    const double plain = brightness(0), pressed = brightness(127), via_ui = brightness(-1);
+    fprintf(stderr, "moono pressure: brightness %.4f as struck, %.4f pressed, %.4f via the UI\n", plain, pressed, via_ui);
+    CHECK(plain > 0 && pressed > plain * 1.5 && via_ui > plain * 1.5);
+}
+
+/* Two pads held on a MOONO track: Mono plays the newer, Duo both (user 2026-12-12: "make sure i
+ * can press two pads"). Which pitches sound: the level at each MIDI note's fundamental. */
+static void two_pads(const char *voice, const int *pads, int npads, double *lv /* [128] */) {
+    void *s = fresh();
+    api->set_param(s, "cmd", "1|rout 2 4;pads 2 36");
+    api->set_param(s, "mno:2:preset", "0"); api->set_param(s, "mno:2:age", "0"); api->set_param(s, "mno:2:dly_mix", "0");
+    api->set_param(s, "mno:2:osc1_wave", "0"); api->set_param(s, "mno:2:osc2_wave", "0");   /* triangles: few overtones */
+    api->set_param(s, "mno:2:voice", voice);
+    int16_t out[256];
+    static float x[128 * 64];
+    for (int i = 0; i < 4; i++) api->render_block(s, out, 128);
+    for (int k = 0; k < npads; k++) {
+        const uint8_t on[3] = { 0x90, (uint8_t)pads[k], 100 };
+        api->on_midi(s, on, 3, MOVE_MIDI_SOURCE_INTERNAL);
+        for (int i = 0; i < 20; i++) api->render_block(s, out, 128);
+    }
+    for (int i = 0; i < 60; i++) api->render_block(s, out, 128);
+    for (int b = 0; b < 64; b++) { api->render_block(s, out, 128); for (int i = 0; i < 128; i++) x[b * 128 + i] = out[2 * i] / 32768.0f; }
+    for (int n = 0; n < 128; n++) {
+        double hz = 440.0 * pow(2.0, (n - 69) / 12.0), w = 2 * M_PI * hz / 44100.0, c = 2 * cos(w), s1 = 0, s2 = 0;
+        if (hz < 40 || hz > 4000) { lv[n] = 0; continue; }
+        for (int i = 0; i < 128 * 64; i++) { double s0 = x[i] + c * s1 - s2; s2 = s1; s1 = s0; }
+        lv[n] = 2 * sqrt(fmax(0, s1 * s1 + s2 * s2 - c * s1 * s2)) / (128 * 64);
+    }
+    api->destroy_instance(s);
+}
+/* GEARS on a MOONO track: A and B fire together, each its own note (user 2026-12-12: "only one
+ * note when the sequence should play two") */
+static void gears_levels(const char *voice, double *c3, double *g3) {
+    void *s = fresh();
+    api->set_param(s, "cmd", "1|ping 1;src 1;bpm 1200;rout 2 4");
+    api->set_param(s, "mno:2:preset", "0"); api->set_param(s, "mno:2:age", "0"); api->set_param(s, "mno:2:dly_mix", "0");
+    api->set_param(s, "mno:2:osc1_wave", "0"); api->set_param(s, "mno:2:osc2_wave", "0");
+    api->set_param(s, "mno:2:voice", voice);
+    api->set_param(s, "cmd", "2|poly 2 1 100 8 6 1 1 1 1 3 3 3 3;pn 2 0 48 48 48 48;pn 2 1 55 55 55 55;play 1");
+    int16_t out[256];
+    static float x[128 * 64];
+    for (int i = 0; i < 400; i++) api->render_block(s, out, 128);
+    for (int b = 0; b < 64; b++) { api->render_block(s, out, 128); for (int i = 0; i < 128; i++) x[b * 128 + i] = out[2 * i] / 32768.0f; }
+    const double hz[2] = { 130.81, 196.0 };
+    double r[2];
+    for (int k = 0; k < 2; k++) {
+        double w = 2 * M_PI * hz[k] / 44100.0, c = 2 * cos(w), s1 = 0, s2 = 0;
+        for (int i = 0; i < 128 * 64; i++) { double s0 = x[i] + c * s1 - s2; s2 = s1; s1 = s0; }
+        r[k] = 2 * sqrt(fmax(0, s1 * s1 + s2 * s2 - c * s1 * s2)) / (128 * 64);
+    }
+    *c3 = r[0]; *g3 = r[1];
+    api->destroy_instance(s);
+}
+static void test_moono_gears(void) {
+    double mc, mg, dc, dg, pc, pg;
+    gears_levels("0", &mc, &mg); gears_levels("1", &dc, &dg); gears_levels("2", &pc, &pg);
+    fprintf(stderr, "moono gears (A C3, B G3): Mono %.4f %.4f, Duo %.4f %.4f, Para %.4f %.4f\n", mc, mg, dc, dg, pc, pg);
+    CHECK(mc < mg * 0.1);                                                /* Mono: B's (the later) only, as before */
+    CHECK(dc > 0.02 && dg > 0.02 && pc > 0.02 && pg > 0.02);             /* Duo, Para: both */
+}
+static int loudest(const double *lv) { int b = 0; for (int n = 1; n < 128; n++) if (lv[n] > lv[b]) b = n; return b; }
+static void test_moono_two_pads(void) {
+    static double a[128], b[128], mono[128], duo[128], para[128];
+    const int pa = 68, pb = 71, both[2] = { 68, 71 };
+    two_pads("0", &pa, 1, a); two_pads("0", &pb, 1, b);
+    const int na = loudest(a), nb = loudest(b);
+    two_pads("0", both, 2, mono); two_pads("1", both, 2, duo); two_pads("2", both, 2, para);
+    fprintf(stderr, "moono two pads (notes %d, %d): Mono %.4f %.4f, Duo %.4f %.4f, Para %.4f %.4f\n", na, nb,
+            mono[na], mono[nb], duo[na], duo[nb], para[na], para[nb]);
+    CHECK(na != nb);
+    CHECK(mono[na] < mono[nb] * 0.2);                                   /* Mono: the newer pad only (what's left: the window's leakage) */
+    CHECK(duo[na] > mono[na] * 3 && para[na] > mono[na] * 3);           /* the first pad: sounding, not leakage */
+    CHECK(duo[na] > duo[nb] * 0.3 && duo[nb] > duo[na] * 0.3);          /* Duo: both */
+    CHECK(para[na] > para[nb] * 0.3 && para[nb] > para[na] * 0.3);      /* Para: both */
+}
+
+/* What a MOONO track plays reaches its Moono: every step of a Notes sequence (as Capture writes
+ * it), and Gen's line, note for note (user 2026-12-12: a captured Gen, two notes) */
+static unsigned ons_after(const char *setup, int blocks) {
+    void *s = fresh();
+    char b[64]; unsigned n = 0, dr = 0;
+    api->set_param(s, "cmd", setup);
+    for (int i = 0; i < blocks; i++) { int16_t out[256]; api->render_block(s, out, 128); }
+    api->get_param(s, "syn_ons:2", b, sizeof b); sscanf(b, "%u %u", &n, &dr);
+    fprintf(stderr, "  ons %u (dropped %u)\n", n, dr);
+    api->destroy_instance(s);
+    return n;
+}
+static void test_moono_plays_all(void) {
+    char cmd[4096]; int w = snprintf(cmd, sizeof cmd, "1|ping 1;src 1;bpm 1200;rout 2 4;loop 2 0 16");
+    const int line[16] = { 64, 62, 60, 62, 62, 64, 62, 64, 60, 64, 65, 65, 65, 69, 65, 67 };
+    for (int i = 0; i < 16; i++) w += snprintf(cmd + w, sizeof cmd - w, ";stp 2 %d 100 2 0 0 100 1 0 0 0 %d", i, line[i]);
+    snprintf(cmd + w, sizeof cmd - w, ";play 1");
+    fprintf(stderr, "moono plays: Notes, 16 steps over ~2 s\n");
+    const unsigned notes = ons_after(cmd, 760);
+    w = snprintf(cmd, sizeof cmd, "1|ping 1;src 1;bpm 1200;rout 2 4;gl 2 0");
+    for (int i = 0; i < 16; i++) w += snprintf(cmd + w, sizeof cmd - w, " %d", line[i]);
+    snprintf(cmd + w, sizeof cmd - w, ";gen 2 1 100 2 6 16 0 0 0 0;play 1");
+    fprintf(stderr, "moono plays: Gen, its 16-note line\n");
+    const unsigned gen = ons_after(cmd, 760);
+    CHECK(notes >= 16 && gen >= 16);
+}
+
 int main(int argc, char **argv) {
+    test_moono_plays_all();
+    test_moono_two_pads();
+    test_moono_gears();
+    test_moono_pressure();
+    test_moono_tempo();
     test_drum_pads();
+    test_chord_hold_and_rhythm();
     test_recev_layout();
     test_capture();
     test_follow_record();

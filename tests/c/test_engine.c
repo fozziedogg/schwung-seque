@@ -1790,7 +1790,49 @@ static void test_pass_capture(void) {
     eng_play(&eng, 0);
 }
 
+/* A MOONO track (monophonic): a note still held ends right after the next one starts (a tie never
+ * slides back to it); a USB track keeps its overlaps. */
+typedef struct { long t; uint8_t st, d1; } syn_log_t;
+static syn_log_t slog[256];
+static int nslog = 0;
+static void syn_capture(void *ctx, int lane, int at, uint8_t st, uint8_t d1, uint8_t d2) {
+    (void)ctx; (void)d2;
+    if (lane == 0 && nslog < 256) slog[nslog++] = (syn_log_t){ now_samples + at, (uint8_t)(st & 0xF0), d1 };
+}
+static void test_mono_tie(void) {
+    for (int mono = 0; mono < 2; mono++) {
+        reset(ENG_SRC_INTERNAL);
+        nslog = 0;
+        if (mono) { mo_set_synth(&out, syn_capture, NULL, &eng.cur_offset); mo_set_route(&out, 0, MO_ROUTE_SYNTH); }
+        const int32_t n36 = 36, n60 = 60;
+        for (int i = 0; i < 16; i++) eng_set_step(&eng, 0, i, 100, 1, 0, 0, 100, 1, 0, &n60, 0);
+        eng_set_step(&eng, 0, 0, 100, 8, 0, 0, 100, 1, 0, &n36, 1);    /* step 1: 4 steps long */
+        eng_set_step(&eng, 0, 3, 100, 2, 0, 0, 100, 1, 0, &n60, 1);    /* step 4: one step */
+        nwire = 0;
+        eng_play(&eng, 1);
+        run_blocks(300);                                               /* (a 1/16 at 120 = 43 blocks: past step 6) */
+        eng_play(&eng, 0); run_blocks(2);
+        if (mono) {
+            long on60 = -1, off36 = -1;
+            for (int i = 0; i < nslog; i++) {
+                if (slog[i].st == 0x90 && slog[i].d1 == 60 && on60 < 0) on60 = slog[i].t;
+                if (slog[i].st == 0x80 && slog[i].d1 == 36 && off36 < 0) { off36 = slog[i].t; CHECK(on60 >= 0); }   /* after 60 started */
+            }
+            CHECK(on60 > 0 && off36 == on60);                          /* at the same sample, just after it */
+        } else {
+            long on60 = -1, off36 = -1;
+            for (int i = 0; i < nwire; i++) {
+                const uint8_t st = wire[i].p[1] & 0xF0, d1 = wire[i].p[2];
+                if ((st == 0x90 && wire[i].p[3]) && d1 == 60 && on60 < 0) on60 = wire[i].t;
+                if ((st == 0x80 || (st == 0x90 && !wire[i].p[3])) && d1 == 36 && off36 < 0) off36 = wire[i].t;
+            }
+            CHECK(on60 > 0 && off36 > on60);                           /* USB: the overlap stays */
+        }
+    }
+}
+
 int main(void) {
+    test_mono_tie();
     test_pass_capture();
     test_motion();
     test_gtrans();

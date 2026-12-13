@@ -84,6 +84,8 @@ enum { ENG_DIR_FWD = 0, ENG_DIR_REV = 1, ENG_DIR_PING = 2, ENG_DIR_PONG = 3 };
 /* Which step of a loop of `len` plays at track position `p` (0, 1, 2, ...). */
 int eng_dir_index(int dir, int32_t p, int len);
 
+#define ENG_SUB 6                  /* points a step for step_fn (a 1/16 = 6 pulses) */
+
 typedef struct {
     uint8_t count;                  /* notes on this step, 0 = empty */
     uint8_t vel;
@@ -332,11 +334,11 @@ typedef struct {
     } rep[ENG_TRACKS];
     struct { int32_t pulse, n, vel; int8_t notes[ENG_STEP_NOTES]; } last[ENG_TRACKS];   /* the notes a track last started */
     int32_t repeating;              /* play_note: a repeat hit (not remembered as "last") */
-    /* Drum rolls (Drum mode, a roll pad held): one drum hit every `rate`
-     * pulses, on the grid (pulse % rate == 0), while held. Each hit is also
-     * queued (rhit) so recording can write it. */
-    struct { int32_t rate, note, vel; double free; } roll[ENG_TRACKS];   /* free: stopped, samples since the last hit */
-    struct { int32_t track, note, vel, pulse, rate; } rhit[ENG_RHITS];
+    /* Rolls (Drum mode's roll pads; Chords' RHYTHM): the note, or chord,
+     * every `rate` pulses, on the grid (pulse % rate == 0), while held. Each
+     * note of a hit is also queued (rhit) so recording can write it. */
+    struct { int32_t rate, note, vel, n; int8_t notes[ENG_STEP_NOTES]; double free; } roll[ENG_TRACKS];   /* note = notes[0]; free: stopped, samples since the last hit */
+    struct { int32_t track, note, vel, pulse, rate, chord; } rhit[ENG_RHITS];   /* chord: a 2nd+ note of the same hit */
     uint32_t rhit_head;
 
     /* Stop sweep: after Stop, every note the sequencer played is released
@@ -347,7 +349,14 @@ typedef struct {
 
     uint32_t steps_fired;
     uint32_t trig_mask;             /* tracks that started a note since the UI last asked */
+    uint16_t synth_multi;           /* MOONO tracks whose Moono plays two notes (Duo / Para): no mono cut */
     uint32_t gate_overflows;
+
+    /* seque: each step as it comes round (track, step index, sample offset in the block; index
+     * -1 = Stop), for the built-in Moono's per-step values. NULL: none. */
+    void (*step_fn)(void *ctx, int track, int idx, int at);   /* idx: step * ENG_SUB + sub (each pulse); -1 = Stop */
+    int8_t step_sub[16];                   /* (the last sub-step it was given, a track) */
+    void *step_ctx;
 } engine_t;
 
 void eng_init(engine_t *e, midi_out_t *out, int sample_rate);
@@ -482,6 +491,8 @@ void eng_set_repeat_vel(engine_t *e, int pct);
 void eng_set_repeat(engine_t *e, int track, int rate);
 /* Drum roll on a track: note every `rate` pulses at vel (rate 0 = stop). */
 void eng_set_roll(engine_t *e, int track, int note, int vel, int rate);
+/* The same for a chord (n notes, up to ENG_STEP_NOTES). */
+void eng_set_roll_chord(engine_t *e, int track, const int *notes, int n, int vel, int rate);
 void eng_roll_vel(engine_t *e, int track, int vel);
 /* A track's LFO: on, shape, destination (LFO_VELO / LEN / TUNE), depth
  * -100..100, sync (1: rate = pulses a cycle; 0: ms), rate, retrigger, unipolar. The

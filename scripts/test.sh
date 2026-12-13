@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+# Moono: its own tests (engine, plugin, screen), then its copy into src/ (what seque builds and runs)
+echo "== moono"
+bash moono/scripts/test.sh
+bash scripts/sync_moono.sh
+
 echo "== node tests"
 node --import ./tests/support/register.mjs --test tests/*.test.mjs
 
@@ -29,5 +34,9 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 ./build/test_poly
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/dsp/include -Isrc/dsp \
     -o build/test_plugin tests/c/test_plugin.c src/dsp/seque.c src/dsp/protocol.c src/dsp/midi_out.c \
-    src/dsp/engine.c src/dsp/pads.c src/dsp/arp.c src/dsp/euclid.c src/dsp/poly.c src/dsp/lfo.c -lm
+    src/dsp/engine.c src/dsp/pads.c src/dsp/arp.c src/dsp/euclid.c src/dsp/poly.c src/dsp/lfo.c \
+    src/dsp/synth.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c -lm
 ./build/test_plugin build/ui_cmds.txt
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/dsp/include -Isrc/dsp \
+    -o build/test_synth tests/c/test_synth.c src/dsp/midi_out.c src/dsp/synth.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c -lm
+./build/test_synth

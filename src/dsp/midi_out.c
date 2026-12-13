@@ -30,6 +30,7 @@ static int route_push(midi_out_t *m, mo_fifo_t *q, uint8_t cin, uint8_t s, uint8
     int ok = 0;
     if (r & MO_ROUTE_USB) ok |= fifo_push(m, q, cin, s, d1, d2, lane);
     if ((r & MO_ROUTE_MOVE) && m->move_send) ok |= fifo_push(m, &m->move, cin, s, d1, d2, lane);
+    if ((r & MO_ROUTE_SYNTH) && m->synth) { m->synth(m->synth_ctx, lane, m->synth_at ? *m->synth_at : 0, s, d1, d2); ok = 1; }
     return ok;
 }
 
@@ -49,10 +50,11 @@ void mo_init(midi_out_t *m, mo_send_fn send) {
 }
 
 void mo_set_move_sender(midi_out_t *m, mo_send_fn move_send) { m->move_send = move_send; }
+void mo_set_synth(midi_out_t *m, mo_synth_fn synth, void *ctx, const int32_t *at) { m->synth = synth; m->synth_ctx = ctx; m->synth_at = at; }
 
 void mo_set_route(midi_out_t *m, int ch, int route) {
     ch &= 15;
-    route &= MO_ROUTE_USB | MO_ROUTE_MOVE;
+    route &= MO_ROUTE_USB | MO_ROUTE_MOVE | MO_ROUTE_SYNTH;
     if (route == m->route[ch]) return;
     for (int n = 0; n < 128; n++) if (is_open(m, ch, n)) mo_note_off(m, ch, n);   /* old route */
     m->route[ch] = (uint8_t)route;
@@ -128,6 +130,8 @@ void mo_all_notes_off(midi_out_t *m) {
         fifo_push(m, &m->urgent, CIN_CC, 0xB0, 123, 0, ch);
         if ((m->route[ch] & MO_ROUTE_MOVE) && m->move_send)
             fifo_push(m, &m->move, CIN_CC, 0xB0, 123, 0, ch);
+        if ((m->route[ch] & MO_ROUTE_SYNTH) && m->synth)
+            m->synth(m->synth_ctx, ch, 0, (uint8_t)(0xB0 | ch), 123, 0);
     }
 }
 

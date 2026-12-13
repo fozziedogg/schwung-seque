@@ -97,6 +97,11 @@ export function ratchetVel(vel, hits, h, curve) {
 
 /* A step's values besides its notes, and what an empty or cleared step has. */
 export const STEP_FIELDS = ["vel", "len", "nud", "cond", "prob", "rat", "rvel", "aptn", "arng", "lock", "strm", "evo"];
+/* Chords mode: LEAD (voice leading, else root position: the top row's last pad), BASS (0 off, 1-2 octaves down), HOLD, SPREAD (0 close, 1 open, 2 wide). */
+export function chordPerfDefaults() {
+    return { lead: true, bass: 0, hold: false, spread: 0 };
+}
+
 export function stepDefaults(velocity = VELOCITY_DEFAULT, length = LENGTH_DEFAULT) {
     return { vel: velocity, len: length, nud: 0, cond: 0, prob: 100, rat: 1, rvel: 0, aptn: 0, arng: 0, lock: 0, strm: 0, evo: 100 };
 }
@@ -159,7 +164,12 @@ export const ARP_DEFAULTS = { ptrn: 0, spd: 3, range: 1, dist: 0, steps: 4, gate
 /* Where a track's MIDI goes. Move's tracks 1-4 listen on channels 1-4 by
  * default, so seque tracks 1-4 reach them. bits: 1 = USB, 2 = Move. */
 /* USB or Move's instruments (both at once was dropped: too confusing; such saves come back as USB). */
-export const OUTPUTS = [{ label: "USB", bits: 1 }, { label: "MOVE", bits: 2 }];
+export const OUTPUTS = [{ label: "USB", bits: 1 }, { label: "MOVE", bits: 2 }, { label: "MOONO", bits: 4 }];
+/* seque: output 2 plays the built-in Moono (the DSP's synth.c), at most MOONO_MAX tracks at once */
+export const OUT_MOONO = 2, MOONO_MAX = 2;   /* = synth.h SYN_VOICES */
+export const MOONO_LOCKS = 16;        /* Moono controls with automation, a track (synth.h SYN_LOCKS) */
+export const MOONO_SUB = 6;           /* automation points a step (synth.h SYN_SUB, engine.h ENG_SUB) */
+export const MOONO_POINTS = 128 * MOONO_SUB;
 
 export const NUDGE_MAX = 23;       /* micro-timing, 24ths of a step, either way */
 /* Nudge as a fraction of the step, reduced: "+1/8", "-1/4", "+5/24", "0". */
@@ -177,7 +187,7 @@ export function createTracks() {
 
 /* What belongs to the track, not to its patterns (Performance pattern slots):
  * where it plays, its mute, its CC knobs, how its pads are laid out. */
-export const TRACK_KEEP = ["cc", "muted", "output", "midiCh", "layout", "octave", "modWheel", "linkSw", "linkCp", "lfo", "device", "dtype", "trole", "roleOn", "noPerf"];
+export const TRACK_KEEP = ["cc", "muted", "output", "midiCh", "layout", "octave", "modWheel", "linkSw", "linkCp", "lfo", "device", "dtype", "trole", "roleOn", "noPerf", "mstate"];   /* mstate: a MOONO track's sound is the track's, not a pattern's */
 
 export function createTrack() {
     return ({
@@ -208,7 +218,8 @@ export function createTrack() {
         gen: { dens: 50, range: 7, move: 2, seed: 1, steps: 16, vel: 100, len: 2, rate: SPEED_DEFAULT, pool: [], mute: [], rot: 0 },   /* Gen: a live line (generate.mjs) */
         genBase: -1,
         drum: drumDefaults(),                             /* Drum mode: 16 lanes (drum.mjs) */
-        motion: {},                                       /* recorded controls per step (motion.mjs) */
+        motion: {},
+        mlocks: {},             /* MOONO track: { key: [engine value | null per point, MOONO_SUB a step] }, Moono's automation */                                       /* recorded controls per step (motion.mjs) */
         accent: ACCENT_DEFAULT,                           /* velocity added to accented hits (Drum ACNT, Euclid ACC) */
         hum: 0,                                           /* HUM 0..16 (Performance knob 5), live feel: a Drum kit or a DRUM-type track */
         dtype: 0,                                         /* Track Type: 0 MEL (moves with the key / scale), 1 DRUM (never; HUM and ROLE on Performance). Drum mode: always DRUM */
@@ -231,9 +242,13 @@ export function createTrack() {
         midiCh: 0,        /* MIDI channel it sends on, 0-15 (createTracks: the track's own number) */
         lfo: lfoDefaults(),     /* the track's LFO (lfo.mjs): the track's, not a pattern's */
         device: "generic",      /* the gear it plays (devices.mjs): CC knob names and favourites */
+        mstate: "",             /* MOONO track: its sound (Moono's own state string), "" = Moono's default
+         * (stored as given; the built-in synth reads it back on load) */
+        mdev: 0,                /* MOVE track: 1 = it plays a device (a Schwung synth such as MOONO) by CC, not Move's own */
         linkSw: 1, linkCp: 1,   /* pattern slots: follows a linked switch / copy (Setup's Link switch / copy on) */
         dir: 0,           /* DIRECTIONS index */
-        chordSize: 0, chordInv: 0, chordSpread: 0, strum: 0,   /* Chords mode */
+        chordSize: 0, chordInv: -1, chordSpread: 0, chordBass: 0, strum: 0,   /* Chords mode (older saves; strum: STRUM's time) */
+        cperf: chordPerfDefaults(),                       /* Chords mode: LEAD, BASS, HOLD, SPREAD */
         start: 0,         /* loop start step */
         length: PAGE,     /* loop length, steps (one page to start) */
         layout: 0,        /* LAYOUTS index in scales.mjs: 4ths */

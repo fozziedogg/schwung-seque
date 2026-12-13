@@ -40,3 +40,10 @@ test("what doesn't make sense is skipped, never an error", () => {
     assert.equal(deviceList(JSON.stringify([SYNTH, SYNTH])).length, 1, "one per id");
     assert.equal(deviceOf("gone"), GENERIC);
 });
+
+test("on: \"move\" marks a device for a Move track's slot (a Schwung synth); anything else is USB gear", () => {
+    assert.equal(validDevice({ ...SYNTH, on: "move" }).on, "move");
+    assert.equal(validDevice(SYNTH).on, "usb", "the default");
+    assert.equal(validDevice({ ...SYNTH, on: "MOVE!" }).on, "usb", "only \"move\" counts");
+    assert.equal(GENERIC.on, "usb");
+});

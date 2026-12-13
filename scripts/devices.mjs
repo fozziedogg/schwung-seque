@@ -24,6 +24,7 @@ for (const d of raw) {
     if (!v) { console.log("skip  " + label + ": needs a name and at least one usable parameter or drum (not GENERIC)"); continue; }
     const given = Array.isArray(d.params) ? d.params.length : 0;
     console.log("ok    " + v.name + " (id " + v.id + "): " + v.params.length + " parameters" + (given > v.params.length ? ", " + (given - v.params.length) + " skipped (bad CC / channel, or a short name or CC + channel used twice)" : ""));
+    console.log("      on: " + (v.on === "move" ? "MOVE tracks (a Schwung synth in a Move slot)" : "USB tracks"));
     console.log("      knobs: " + v.knobs.join(" "));
     if (v.drums.length) console.log("      drums: " + v.drums.map((x) => x.short + " " + x.note).join(", "));
 }

@@ -12,12 +12,22 @@
  */
 
 export function createMenu() {
-    const stack = [];                     /* [{ page, cursor }], last = shown */
+    const stack = [];                     /* [{ page, cursor, item }], last = shown */
     let editing = false;
 
     const top = () => stack[stack.length - 1] || null;
     function rows() { const t = top(); return t ? t.page.items.filter((it) => !it.visible || it.visible()) : []; }
-    function current() { const t = top(), r = rows(); return t ? r[Math.min(t.cursor, r.length - 1)] || null : null; }
+    /* The cursor stays on its row, not its position: a change that shows or hides rows above it
+     * (a track turned into a drum track, mid-turn) mustn't move it onto another row. */
+    function current() {
+        const t = top();
+        if (!t) return null;
+        const r = rows();
+        if (t.item) { const k = r.indexOf(t.item); if (k >= 0) t.cursor = k; }
+        t.cursor = Math.max(0, Math.min(t.cursor, r.length - 1));
+        t.item = r[t.cursor] || null;
+        return t.item;
+    }
     const editable = (it) => !!(it.options || it.min !== undefined);
     /* A page with one setting (Tempo, Groove): straight into changing it. */
     const single = () => { const r = rows(); return r.length === 1 && editable(r[0]); };
@@ -33,7 +43,7 @@ export function createMenu() {
     return {
         get page() { const t = top(); return t ? t.page : null; },
         get open() { return stack.length > 0; },
-        get cursor() { const t = top(); return t ? t.cursor : 0; },
+        get cursor() { const t = top(); if (t) current(); return t ? t.cursor : 0; },
         get editing() { return editing; },
         get depth() { return stack.length; },
         rows,
@@ -49,7 +59,9 @@ export function createMenu() {
             const t = top();
             if (!t || delta === 0) return;
             if (editing) { const it = current(); if (it) nudge(it, delta); return; }
+            current();
             t.cursor = Math.max(0, Math.min(rows().length - 1, t.cursor + delta));
+            t.item = rows()[t.cursor] || null;
         },
         click() {
             const it = current();

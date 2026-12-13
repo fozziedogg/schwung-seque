@@ -24,8 +24,9 @@
 #include "engine.h"
 #include "pads.h"
 #include "recev.h"
+#include "synth.h"
 
-#define SEQUE_DSP_VERSION 91
+#define SEQUE_DSP_VERSION 93
 #define REC_RING 16
 #define CAP_MAX 512       /* notes the Capture buffer remembers */
 #define CAPQ_MAX 512
@@ -36,6 +37,7 @@ typedef struct {
     const host_api_v1_t *host;
     midi_out_t out;
     engine_t eng;
+    synth_t syn;             /* seque: the built-in Moono voices (tracks routed to MOONO) */
     int32_t join_pending;    /* FOLLOW: try once to join a transport already running */
 
     uint32_t ack;            /* last applied command batch */
@@ -52,9 +54,14 @@ typedef struct {
     int32_t  roll_pad, roll_ch;     /* the pad rolling now and its track, -1 = none */
     uint32_t roll_group;            /* recording: a roll's hits share one id (stacked as ratchets) */
     uint32_t rhit_read;             /* engine roll hits handled */
+    /* Chords' HOLD: a chord pad let go keeps sounding until the next chord
+     * pad is pressed (or HOLD goes off); its recorded length runs to then. */
+    uint8_t  pad_hold;
+    uint32_t hold_latched;          /* pads let go but still sounding (bits) */
 
     /* diagnostics */
     uint32_t pads_seen;      /* pad notes delivered to on_midi */
+    uint32_t at_seen, at_block;   /* pad pressure delivered here: how many, the block of the last */
     int32_t  shift_held;     /* Move's Shift, as it arrives (Arp: Shift + pad edits the arp, silently) */
     uint32_t pad_on, pad_off; /* pad presses / releases delivered */
     int32_t  last_pad;       /* the pad pressed last (with pon: the UI follows presses it doesn't get, e.g. Move's editor has the pads) */
@@ -108,6 +115,18 @@ typedef struct {
 
 static const host_api_v1_t *g_host = NULL;
 
+/* Moono's host: the Move's, but the tempo and the beat are seque's (its own when it runs the
+ * clock, Move's when it follows), so a MOONO track's Delay and LFO Sync follow what plays.
+ * (Plain function pointers, no context: the one seque instance.) */
+static seque_t *g_seq = NULL;
+static host_api_v1_t g_moono_host;
+static float moono_bpm(void) { return g_seq ? eng_effective_bpm(&g_seq->eng) : 120.0f; }
+static double moono_beat(void) {
+    if (!g_seq) return -1.0;
+    const double p = eng_now_pulses(&g_seq->eng);
+    return p < 0.0 ? -1.0 : p / ENG_PPQN;                /* stopped, or counting in: no beat */
+}
+
 static void capture(seque_t *s);
 
 /* A 64-step mask sent as four 16-bit pieces, low first. */
@@ -116,6 +135,16 @@ static uint64_t mask64(const int32_t *a) {
          | ((uint64_t)(a[2] & 0xFFFF) << 32) | ((uint64_t)(a[3] & 0xFFFF) << 48);
 }
 
+
+/* ---- Chords' HOLD: let the held chords go (recording ends them now) ---- */
+static void rec_release(seque_t *s, int pad);
+static void cap_release(seque_t *s, int pad);
+static void hold_release(seque_t *s) {
+    for (int k = 0; k < PAD_COUNT; k++) if (s->hold_latched & (1u << k)) {
+        rec_release(s, k); cap_release(s, k); pads_release(&s->pads, k);
+    }
+    s->hold_latched = 0;
+}
 
 /* ---- drum rolls (Drum mode's roll pads) ---- */
 static void roll_stop(seque_t *s) {
@@ -144,6 +173,7 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     } else if (strcmp(op, "noff") == 0 && n == 2) {
         mo_note_off(&s->out, a[0], a[1]);
     } else if (strcmp(op, "panic") == 0 && n == 0) {
+        hold_release(s);
         pads_release_all(&s->pads);
         for (int t = 0; t < ENG_TRACKS; t++) {
             eng_arp_t *ar = &s->eng.tracks[t].arp;
@@ -199,6 +229,11 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     } else if (strcmp(op, "poly") == 0 && n == 13) {
         /* poly <track> <on> <vel> <len32> <pps> <div x4> <route x4 (1 S1, 2 S2, 3 both)> */
         eng_set_poly(&s->eng, a[0], a[1], a[2], a[3], a[4], a + 5, a + 9);
+    } else if (strcmp(op, "mpr") == 0 && n == 2) {
+        /* mpr <track> <pressure 0..127>: a pad's pressure as the UI got it, for a MOONO track,
+         * when it doesn't come here itself (none for ~0.1 s) */
+        if ((s->at_seen == 0 || s->blocks - s->at_block > 40) && synth_voice_of(&s->syn, a[0] & 15) >= 0)
+            synth_event(&s->syn, a[0] & 15, 0, (uint8_t)(0xD0 | (a[0] & 15)), (uint8_t)(a[1] < 0 ? 0 : a[1] > 127 ? 127 : a[1]), 0);
     } else if (strcmp(op, "pn") == 0 && n == 6) {
         /* pn <track> <seq 0|1> <note x4 (-1 = muted)> */
         eng_set_poly_notes(&s->eng, a[0], a[1], a + 2);
@@ -313,7 +348,7 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
         eng_play(&s->eng, a[0]);
     } else if (strcmp(op, "pads") == 0 && n == 2) {
         /* pads <channel> <base>: routing changes release anything held first */
-        if (a[0] != s->pads.ch) roll_stop(s);
+        if (a[0] != s->pads.ch) { roll_stop(s); hold_release(s); }
         pads_set_channel(&s->pads, a[0]);
         int base = a[1] < 0 ? 0 : (a[1] > 96 ? 96 : a[1]);
         for (int i = 0; i < PAD_COUNT; i++) pads_set_note(&s->pads, i, base + i);
@@ -330,6 +365,10 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     } else if (strcmp(op, "pchd") == 0 && n >= 1) {
         /* pchd <pad> [notes...]: the chord a pad plays */
         pads_set_chord(&s->pads, a[0], a + 1, n - 1);
+    } else if (strcmp(op, "phold") == 0 && n == 1) {
+        /* phold <0|1>: Chords' HOLD (off: the held chord stops) */
+        s->pad_hold = a[0] ? 1 : 0;
+        if (!s->pad_hold) hold_release(s);
     } else if (strcmp(op, "pstr") == 0 && n == 1) {
         /* pstr <ms>: strum for live pads */
         int ms = a[0] < 0 ? 0 : (a[0] > 500 ? 500 : a[0]);
@@ -359,8 +398,11 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
         /* grl <from> <velocity offset>...: its accents */
         eng_set_groove_vel(&s->eng, a[0], a + 1, n - 1);
     } else if (strcmp(op, "rout") == 0 && n == 2) {
-        /* rout <channel> <bits>: 1 = USB, 2 = Move's instruments, 3 = both */
-        mo_set_route(&s->out, a[0], a[1]);
+        /* rout <channel> <bits>: 1 = USB, 2 = Move's instruments, 3 = both, 4 = the built-in Moono */
+        int bits = a[1];
+        if ((bits & MO_ROUTE_SYNTH) && !synth_bind(&s->syn, a[0] & 15, 1)) bits &= ~MO_ROUTE_SYNTH;   /* no voice free */
+        mo_set_route(&s->out, a[0], bits);                 /* (its notes released where they were) */
+        if (!(bits & MO_ROUTE_SYNTH)) synth_bind(&s->syn, a[0] & 15, 0);
     } else if (strcmp(op, "mutm") == 0 && n == 1) {
         /* mutm <0|1|2>: Mutate phrasing, every pass / A-B / A-B-A-C */
         eng_set_mut_mode(&s->eng, a[0]);
@@ -421,6 +463,13 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     /* Move's own instruments, as if from an external device (cable 2). */
     mo_set_move_sender(&s->out, g_host ? g_host->midi_inject_to_move : NULL);
     eng_init(&s->eng, &s->out, g_host && g_host->sample_rate > 0 ? g_host->sample_rate : 44100);
+    if (g_host) g_moono_host = *g_host;
+    g_moono_host.get_bpm = moono_bpm;
+    g_moono_host.get_beat_position = moono_beat;
+    g_seq = s;
+    synth_init(&s->syn, &g_moono_host);
+    mo_set_synth(&s->out, synth_event, &s->syn, &s->eng.cur_offset);
+    s->eng.step_fn = synth_step; s->eng.step_ctx = &s->syn;   /* per-step Moono values */
     s->join_pending = 1;
     pads_init(&s->pads, &s->out);
     for (int i = 0; i < PAD_COUNT; i++) s->arp_pad[i] = -1;
@@ -434,11 +483,13 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
 static void destroy_instance(void *inst) {
     seque_t *s = (seque_t *)inst;
     if (!s) return;
+    if (g_seq == s) g_seq = NULL;
     /* Best effort: the host may discard our queued packets on unload, which
      * is why the UI also sends all-notes-off from onUnload(). */
     eng_release_all(&s->eng);
     mo_all_notes_off(&s->out);
     mo_pump(&s->out);
+    synth_free(&s->syn);
     free(s);
 }
 
@@ -637,7 +688,7 @@ static void rec_release(seque_t *s, int pad) {
  * placed like a press; a faster one goes in the step it falls in (no
  * nudge), and as the hits of one roll share an id, the UI stacks them on
  * that step as ratchets. */
-static void rec_roll_hit(seque_t *s, int track, int note, int vel, int32_t pulse, int32_t rate) {
+static void rec_roll_hit(seque_t *s, int track, int note, int vel, int32_t pulse, int32_t rate, int chord) {
     if (!s->rec || track < 0 || track >= ENG_TRACKS) return;
     int step, nudge;
     const int pps = s->eng.tracks[track].pps > 0 ? s->eng.tracks[track].pps : ENG_PULSES_16TH;
@@ -645,14 +696,14 @@ static void rec_roll_hit(seque_t *s, int track, int note, int vel, int32_t pulse
     else { eng_rec_place(&s->eng, track, (double)pulse - 0.499 * pps, &step, &nudge); nudge = 0; }
     const uint32_t i = s->rec_count % REC_RING;
     s->rec_a[i] = recev_a(track, step, nudge, 1);
-    s->rec_b[i] = recev_b((int)s->roll_group, 0, note, 0, vel);
+    s->rec_b[i] = recev_b((int)s->roll_group, 0, note, chord, vel);
     s->rec_count++;
 }
 static void roll_drain(seque_t *s) {
     if (s->eng.rhit_head - s->rhit_read > ENG_RHITS) s->rhit_read = s->eng.rhit_head - ENG_RHITS;
     while (s->rhit_read != s->eng.rhit_head) {
         const __typeof__(s->eng.rhit[0]) *h = &s->eng.rhit[s->rhit_read % ENG_RHITS];
-        rec_roll_hit(s, h->track, h->note, h->vel, h->pulse, h->rate);
+        rec_roll_hit(s, h->track, h->note, h->vel, h->pulse, h->rate, h->chord);
         s->rhit_read++;
     }
 }
@@ -676,6 +727,17 @@ static void on_midi(void *inst, const uint8_t *msg, int len, int source) {
 
     if (source == MOVE_MIDI_SOURCE_INTERNAL) {
         if (type == 0xB0 && d1 == 49) { s->shift_held = d2 > 0; return; }
+        /* a pad's pressure (poly aftertouch): to the pads' MOONO track, for each of the pad's
+         * notes (Moono, mono, takes the one it is playing: PRES and the Mod pressure routes) */
+        if (type == 0xA0 && d1 >= PAD_FIRST && d1 < PAD_FIRST + PAD_COUNT) {
+            /* as channel pressure: Moono is mono, and the note it plays may not be the pad's
+             * own (a transpose, the arp); the UI's copy (mpr) waits while these come */
+            const int ch = s->pads.ch;
+            s->at_seen++; s->at_block = s->blocks;
+            if (ch >= 0 && synth_voice_of(&s->syn, ch) >= 0)
+                synth_event(&s->syn, ch, 0, (uint8_t)(0xD0 | (ch & 15)), d2, 0);
+            return;
+        }
         if ((type == 0x90 || type == 0x80) && d1 >= PAD_FIRST && d1 < PAD_FIRST + PAD_COUNT) {
             s->pads_seen++;
             int i = d1 - PAD_FIRST;
@@ -690,24 +752,38 @@ static void on_midi(void *inst, const uint8_t *msg, int len, int source) {
                  * once); a velocity pad while rolling sets the roll's velocity */
                 const int on = type == 0x90 && d2 > 0;
                 if (!s->pad_roll[i]) { if (on) eng_roll_vel(&s->eng, ch, d2); return; }
-                const int note = s->pads.map[i].count ? s->pads.map[i].notes[0] : -1;
+                /* the pad's note, or its chord (Chords' RHYTHM) */
+                int rn[PADS_CHORD_MAX], rc = s->pads.map[i].count;
+                for (int k = 0; k < rc; k++) rn[k] = s->pads.map[i].notes[k];
                 if (on) {
                     s->roll_held |= 1u << i;
-                    if (note >= 0) {                     /* playing: on the grid; stopped: from now, at the tempo */
+                    if (rc > 0) {                        /* playing: on the grid; stopped: from now, at the tempo */
                         const int vel = s->roll_pad >= 0 ? s->eng.roll[ch].vel : d2;
                         s->roll_pad = i; s->roll_ch = ch;
                         s->roll_group = (++s->group_ctr) & 255;
-                        eng_set_roll(&s->eng, ch, note, vel, s->pad_roll[i]);
+                        eng_set_roll_chord(&s->eng, ch, rn, rc, vel, s->pad_roll[i]);
                     }
                 } else {
                     s->roll_held &= ~(1u << i);
                     if (i == s->roll_pad) {
                         int j = -1;
                         for (int k = 0; k < PAD_COUNT; k++) if (s->roll_held & (1u << k)) { j = k; break; }
-                        if (j >= 0) { eng_set_roll(&s->eng, ch, s->eng.roll[ch].note, s->eng.roll[ch].vel, s->pad_roll[j]); s->roll_pad = j; }
+                        if (j >= 0) {                    /* another roll pad still held: its rate, and its own note / chord */
+                            int jn[PADS_CHORD_MAX], jc = s->pads.map[j].count;
+                            for (int k = 0; k < jc; k++) jn[k] = s->pads.map[j].notes[k];
+                            if (jc) eng_set_roll_chord(&s->eng, ch, jn, jc, s->eng.roll[ch].vel, s->pad_roll[j]);
+                            else eng_set_roll(&s->eng, ch, s->eng.roll[ch].note, s->eng.roll[ch].vel, s->pad_roll[j]);
+                            s->roll_pad = j;
+                        }
                         else { const uint32_t held = s->roll_held; roll_stop(s); s->roll_held = held; }
                     }
                 }
+                return;
+            }
+            /* Chords' HOLD: a new chord lets the held one go; a chord let go keeps sounding */
+            if (s->hold_latched && type == 0x90 && d2 > 0 && s->pads.map[i].count) hold_release(s);
+            if (s->pad_hold && !(type == 0x90 && d2 > 0) && s->pads.map[i].count && !(ch >= 0 && s->eng.tracks[ch].arp.on)) {
+                s->hold_latched |= 1u << i;
                 return;
             }
             if (type == 0x90 && d2 > 0) {
@@ -753,12 +829,28 @@ static void set_param(void *inst, const char *key, const char *val) {
     if (strcmp(key, "cmd") == 0) {
         if (proto_apply_batch(val, &s->ack, apply_command, s) == PROTO_MALFORMED)
             s->bad_batches++;
+    } else if (strncmp(key, "mno:", 4) == 0) {           /* mno:<track>:<key>: that track's Moono */
+        char *end; long t = strtol(key + 4, &end, 10);
+        if (*end == ':' && t >= 0 && t < 16) synth_set(&s->syn, (int)t, end + 1, val);
+    } else if (strncmp(key, "mnl:", 4) == 0) {           /* mnl:<track>: its per-step Moono values */
+        long t = strtol(key + 4, NULL, 10);
+        if (t >= 0 && t < 16) synth_locks(&s->syn, (int)t, val);
     }
 }
 
 static int get_param(void *inst, const char *key, char *buf, int buf_len) {
     seque_t *s = (seque_t *)inst;
     if (!s || !key || !buf || buf_len <= 0) return -1;
+    if (strncmp(key, "syn_ons:", 8) == 0) {             /* syn_ons:<lane>: note-ons a MOONO track's synth was given (tests) */
+        long t = strtol(key + 8, NULL, 10);
+        return t >= 0 && t < 16 ? snprintf(buf, buf_len, "%u %u", s->syn.ons[t], s->syn.dropped) : -1;
+    }
+    if (strcmp(key, "moono_tempo") == 0)                 /* what a MOONO track's Sync follows: "<bpm> <beat>" */
+        return snprintf(buf, buf_len, "%.2f %.3f", moono_bpm(), moono_beat());
+    if (strncmp(key, "mno:", 4) == 0) {                  /* mno:<track>:<key>: that track's Moono */
+        char *end; long t = strtol(key + 4, &end, 10);
+        return *end == ':' && t >= 0 && t < 16 ? synth_get(&s->syn, (int)t, end + 1, buf, buf_len) : -1;
+    }
     if (strcmp(key, "status") == 0) {
         /* trig: tracks that started a note since the last status read (then cleared);
          * pul: clock pulses since start, for per-track playheads at any speed. */
@@ -880,6 +972,12 @@ static void render_block(void *inst, int16_t *out_lr, int frames) {
         }
     }
 
+    {   /* which MOONO tracks play two notes (Voice Duo / Para): the engine lets theirs overlap */
+        uint16_t multi = 0;
+        for (int i = 0; i < SYN_VOICES; i++)
+            if (s->syn.v[i].inst && s->syn.v[i].lane >= 0 && s->syn.v[i].lane < 16 && moono_host_multi(s->syn.v[i].inst)) multi |= (uint16_t)(1u << s->syn.v[i].lane);
+        s->eng.synth_multi = multi;
+    }
     eng_block(&s->eng, frames, bpm);
     render_click(s, out_lr, frames, h ? h->sample_rate : 44100);
     { const double p = eng_now_pulses(&s->eng); if (p != ENG_STOPPED) s->rec_now = p; }
@@ -889,6 +987,7 @@ static void render_block(void *inst, int16_t *out_lr, int frames) {
     if (s->eng.playing && !s->was_playing) s->eng_playing_since++;   /* a (re)start */
     s->was_playing = s->eng.playing;
     pads_block(&s->pads, frames);
+    synth_render(&s->syn, out_lr, frames);   /* the built-in Moono: each note at its sample, into Move's output like the click */
     mo_pump(&s->out);
 }
 

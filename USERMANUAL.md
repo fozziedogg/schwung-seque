@@ -1,12 +1,12 @@
 # seque user manual
 
-seque is a 16-track MIDI sequencer for Ableton Move. It plays synths on Move's USB port and Move's own four tracks.
+seque is a 16-track MIDI sequencer for Ableton Move. It plays synths on Move's USB port, Move's own four tracks, and Moono, a mono synth built into seque.
 
 ## Quick start
 
 1. **Install** seque from Schwung Manager (your Move's web page, port 7700). It needs Schwung 1.9.4 or newer.
 2. **Open** it: Shift + Volume + Step 13, then choose Seque.
-3. **Connect a track.** Press Shift + Note/Session. Set Output to USB and the MIDI channel of your synth, or to MOVE and a Move track. Press Back.
+3. **Connect a track.** Press Shift + Note/Session. Set Output to your synth's USB channel (USB 1–16), a Move track (MOVE T1–T4) or MOONO. Then Type (MEL, DRUM or KIT) and Device (your gear, for named CC knobs). Press Back.
 4. **Make a pattern.** Play a pad, then tap a few step buttons.
 5. **Press Play.**
 6. **Shape a step.** Hold it and play pads to change its notes, or turn knob 2 to change its length.
@@ -30,7 +30,7 @@ The song at a glance: pick tracks, mute them, and play the whole song live.
 - **Bottom two rows:** tracks 1–16. Tap to select. Lit pads flash when their track plays. When stopped, pressing a pad also plays the track's sound.
 - **Mute + pad:** mute a track.
 - **Second row from the top:** hold a key to transpose every melodic track; Shift + key locks it.
-- **Top row, pad 4:** STUTTER. Hold it and every track repeats. Knob 4 adjusts the rate. The pad is velocity sensitive.
+- **Top row, pad 4:** STUTTER. Hold it and every track repeats. Knob 4 adjusts the rate. Press harder after the strike for louder repeats, lighter for softer.
 - The step buttons show the steps from the selected track.
 
 **Knobs** (affect every track)
@@ -48,7 +48,7 @@ Where you build one track. The pads play it, the step buttons show its steps, an
 
 ### Choosing a mode
 
-Hold **Shift** and press a mode button. Each mode keeps its own sequence, so switching never loses work.
+Hold **Shift** and press a mode button. Each mode keeps its own sequence (Notes and Chords share one), so switching never loses work.
 
 | Button | Modes |
 | --- | --- |
@@ -56,7 +56,7 @@ Hold **Shift** and press a mode button. Each mode keeps its own sequence, so swi
 | 2 | Arp |
 | 3 | Euclid, Gen, GEARS |
 
-Knobs 1–4 are the same in every mode: **velocity, length, transpose (or tune), rate**. Knobs 5–8 change with the mode.
+Knobs 1–4 are the same in every melodic mode: **velocity, length, transpose (or tune), rate** (Drum: velocity, length, probability, rate). Knobs 5–8 change with the mode.
 
 ### Steps
 
@@ -72,7 +72,14 @@ Entering and editing steps, pages and loop length work the same in every step-ba
 
 **Notes.** A basic step sequencer: each step is a note or a chord.
 
-**Chords.** The same steps, with pads that play chords in the key. Knobs 5–8 shape them: size, inversion, spread, strum.
+**Chords.** The same steps, with pads that play chords in the key: plain triads on the bottom three rows.
+
+- **Chord types (top row):** SUS2, SUS4, 6, 7, 9, ADD9, BORROW. Hold one or more with one hand and play chords with the other; let go for triads again. Everything stays in key and nothing clashes; **BORROW** gives the favourite outside chord for that degree (in C: D7, E7, A7, Fm, Gm).
+- **LEAD (top row, last pad):** on (pulsing white), each chord moves the least from the last one you played, so progressions flow; off, root position.
+- **Knob 5 BASS:** the root one or two octaves below each chord.
+- **Knob 6 STRM:** strum.
+- **Knob 7 HOLD:** on, a chord keeps sounding until you play the next one.
+- **Knob 8 SPRD:** close, open or wide voicings.
 
 **Arp.** Hold pads to arpeggiate them. Press mode button 2 again to latch the arp (mode button 2 will blink). Knobs 5–8: pattern, speed, octave range, step distance.
 
@@ -82,7 +89,7 @@ Entering and editing steps, pages and loop length work the same in every step-ba
 
 **GEARS.** Two 4-note sequencers driven by four clock dividers (knobs 5–8), for shifting polyrhythms. Steps 9–16 route each divider to sequencer A or B. Inspired by the Subharmonicon.
 
-**Drum.** For a Move kit or a drum machine (set in Track settings). The left pads choose a drum; the right pads play it at 8 velocities or as rolls. The step buttons show the chosen drum's lane. Knobs 5–8 provide Euclidean sequencing.
+**Drum.** For a Move kit or a drum machine (set in Track settings). The left pads choose a drum; the right pads play it at 8 velocities or as rolls. The step buttons show the chosen drum's lane. Knobs 5–8 give the chosen drum a Euclidean pattern and accents.
 
 ## Step sequencing basics
 
@@ -162,23 +169,51 @@ Play one track live while it keeps running in its mode. Nothing here changes you
 
 **FOLLOW** makes a track move with the chords of another track. Choose that chord track in Keys & Scales (Shift + Step 9).
 
-**Tap Sample** for the CC knobs: 8 knobs that control your synth.
+**Tap Sample** for the CC knobs: 8 knobs that control your synth. On a MOONO track, Sample opens Moono's own screen instead (see [Moono](#moono)).
 
 **Hold Delete** to hear the track dry, with every live change bypassed.
 
 On drum tracks, knobs 1–3 are role, HUM (a drummer's feel) and SHIZ.
 
+## Moono
+
+Moono is a Moog-style mono synth that lives inside seque: no cables, MIDI or Schwung slot. Any track can play it, up to two at once.
+
+**Getting it.** In Track settings (Shift + Note/Session), set Output to **MOONO**. Type can be MEL or DRUM.
+
+**Shaping the sound.** Press **Sample** to open Moono's screen. Press Sample or Back to return to seque. While it's open, the pads, steps and transport still work as usual.
+
+- **Left / Right** move between pages:
+
+| Page | Does |
+| --- | --- |
+| PLAY | The everyday controls: cutoff, resonance, envelope amount, glide, drive, level |
+| ENV | The amp and filter envelopes |
+| OSC | Two oscillators, the sub and noise |
+| MOD | The LFO (slow sweeps up to audio rate), vibrato, and LFO> / MOD> |
+| DELAY | A stereo delay |
+| MACRO | Velocity and pressure, plus knobs you assign yourself |
+
+- **Touch a knob** to see its value. **Shift + turn** reaches a second control on some knobs. **Delete + touch** resets one.
+- **LFO>** and **MOD>** send the LFO, or the mod wheel / pressure, to a control you pick: turn for how much, Shift + turn to choose where.
+
+**MENU (jog click).** **Settings** comes first (LFO polarity, mod source, Mono / Duo / Para voicing, legato, resets, quality), then the presets. Jog to one and click to load it. **+ NEW** at the end saves your sound as a new preset; **Shift + click** saves over one of yours.
+
+**Per-step values.** Hold steps and turn a Moono knob to give just those steps their own value. Or, while recording, hold a knob as it plays to write it into every step it passes. Automated controls are underlined. Delete + touch a knob clears its automation.
+
+The sound is saved with your project. It goes straight to Move's output, so Moono's own level knob sets its volume, not Move's track volume or effects.
+
 ## Keeping your work
 
-- **Capture** turns what a mode is playing (an arp, a Euclid rhythm, a Gen line) into plain Notes steps.
-- **Shift + Record** captures the last full loop exactly as you heard it, with every live change written in, and the CC knob moves too.
+- **Capture** turns what a mode is playing (an arp, a Euclid rhythm, a Gen line, GEARS) into plain Notes steps.
+- **Shift + Record** captures the last full loop exactly as you heard it, with every live change written in, and the CC knob moves too (any mode but Drum).
 - **Patterns:** each track has 8, on the bottom pad row of Track Performance View. Switching is linked across tracks by default.
 - **Projects** (Shift + Step 1): up to 64 songs, saved automatically.
 - **Undo / Shift + Undo:** undo and redo almost anything.
 
 ## Settings and help
 
-- **Track settings** (Shift + Note/Session): output, MIDI channel, device, track type (melodic or drum), direction.
+- **Track settings** (Shift + Note/Session): Output (with the channel), Type (MEL / DRUM / KIT), Device, direction.
 - **Shift + step buttons** work as on Move:
   - 1 Projects · 2 Setup (clock, quit) · 3 Workflow (recording)
   - 5 Tempo · 6 Metronome · 7 Groove and swing

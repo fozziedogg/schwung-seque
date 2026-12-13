@@ -27,7 +27,7 @@ import {
     LENGTHS, LEN_INF, lengthLabel, lengthBeats, nudgeLabel, NUDGE_MAX, CONDITIONS, PROBS, RATCHET_MAX, ratchetVel,
     TRANSPOSE_MAX, SPEEDS, signed, noteName, ARP_PATTERNS, ARP_SPEEDS,
 } from "./model.mjs";
-import { CHORD_SIZES, SPREADS, STRUM_MAX } from "./chords.mjs";
+import { CHORD_SIZES, SPREADS, STRUM_MAX, BASSES, HOLDS } from "./chords.mjs";
 import { BOOLS, PLAY_MODES } from "./euclid.mjs";
 import { ENTRY_ADVANCES } from "./stepentry.mjs";
 import { deviceOf, paramOf } from "./devices.mjs";
@@ -56,7 +56,7 @@ const HELD_CHORDS = ["vel", "len", "tune", "nudge", "ssize", "sinv", "sspread", 
 const COMMON = ["vel", "len", "trans", "speed"];
 const MODE_KNOBS = [
     [null, null, null, null],                     /* Notes */
-    ["size", "inv", "spread", "strum"],           /* Chords */
+    ["bass", "strum", "hold", "spread"],          /* Chords (LEAD: the top row's last pad) */
     ["ptrn", "aspd", "arange", "dist"],           /* Arp */
     [null, null, null, null],                     /* Euclid: see EUCLID */
     [null, null, null, null],                     /* Gen: see GEN */
@@ -88,11 +88,13 @@ const PERFORMANCE = ["harm", "frng", "fphr", "fmode", "mut", "spice", "ldep", "l
 const DRUM_PERF = ["trole", "hum", "spice", null, null, null, "ldep", "lrate"];
 const DRUM_PERF_SHIFT = ["trole", "hum", "sfocus", null, null, null, "lpol", "lsync"];
 
-export function knobRole(i, { held, mode, perf, entry, perfMove, shift, ccAll, eucHit, drumPad, session, drumType }) {
+export function knobRole(i, { held, mode, perf, entry, perfMove, shift, ccAll, eucHit, drumPad, session, drumType, ccOff }) {
     const kit = mode === MODE_DRUM || !!drumType;        /* a drum track: Drum mode, or Track Type DRUM */
     /* double-tapped Shift (latched), in every mode and view (user 2026-12-05): all 8
      * knobs are the selected track's CC knobs; a MOVE track: knob 1 = its Move volume */
     if (ccAll && !held) return perfMove ? (i === 0 ? "mvol" : null) : "cc";
+    /* CC mode, a step held (Move): the 8 CC knobs set that step's values (its lanes) */
+    if (ccAll && held && !perfMove) return "ccstep";
     if (session) return (shift ? SESSION_SHIFT : SESSION)[i] || null;   /* Session view: the song's macros and effects */
     if (mode === MODE_DRUM && eucHit && !perf) return i === 0 ? "dhvel" : null;   /* a Euclidean drum hit held: its velocity */
     if (mode === MODE_DRUM && drumPad && !held && !perf && i === 3) return "dnudge";   /* a drum pad held: knob 4 nudges its whole lane */
@@ -105,7 +107,7 @@ export function knobRole(i, { held, mode, perf, entry, perfMove, shift, ccAll, e
         if (r === "mut") return "drift";
         return r === "ldep" ? "lpol" : r === "lrate" ? "lsync" : r === "spice" ? "sfocus" : r;   /* HARM / RNGE: bigger jumps (in onKnob) */
     }
-    if (perf && !held) return (perfMove && PERFORMANCE[i] === "cc" ? null : PERFORMANCE[i]) || null;   /* MOVE tracks: no CC knobs (Move's own: Sample) */
+    if (perf && !held) return ((perfMove || ccOff) && PERFORMANCE[i] === "cc" ? null : PERFORMANCE[i]) || null;   /* MOVE / MOONO tracks: no CC knobs (their own: Sample) */
     if (entry && !held && i === 2) return "sadv";        /* step entry: knob 3 = how far each entry moves */
     if (mode === MODE_EUCLID) return shift && i === 7 ? "eoct" : EUCLID[i] || null;   /* Shift + PLAY: its octaves */
     if (mode === MODE_GEN) return GEN[i] || null;
@@ -119,13 +121,12 @@ export function knobRole(i, { held, mode, perf, entry, perfMove, shift, ccAll, e
 
 const notesText = (notes) => notes.slice(0, 3).map(noteName).join(" ") + (notes.length > 3 ? " +" : "");
 const lenFrac = (len8) => len8 === LEN_INF ? 1 : Math.max(0, LENGTHS.indexOf(len8)) / (LENGTHS.length - 1);
-const INV_NAMES = ["ROOT", "1ST", "2ND", "3RD", "4TH"];
 
 /* A knob's label in the 2x4 knob grid: four characters at most. */
 const SHORT = {
     VELOCITY: "VELO", LENGTH: "LEN", "LENGTH (BEATS)": "LEN", TRANSPOSE: "TRNS", RATE: "RATE", TUNE: "TUNE", NUDGE: "NUDG",
     CONDITION: "COND", PROBABILITY: "PROB", RATCHETS: "RTCH", "RATCHET VELOCITY": "RVEL",
-    "CHORD SIZE": "SIZE", INVERSION: "INV", HITS: "HITS", ROTATE: "ROT", "SECOND HITS": "HIT2", COMBINE: "BOOL", STEPS: "STPS",
+    "CHORD SIZE": "SIZE", INVERSION: "INV", VOICING: "VOIC", BASS: "BASS",  HITS: "HITS", ROTATE: "ROT", "SECOND HITS": "HIT2", COMBINE: "BOOL", STEPS: "STPS",
     MUTATE: "MUT", SHIZ: "SHIZ", EVOLVE: "EVOL", DRIFT: "DRFT", HARMONY: "HARM", PHRASE: "PHRS", "FOLLOW MODE": "FMOD", HUMANIZE: "HUM", DENSITY: "DENS", RANGE: "RNGE", MOVE: "MOVE", VARIATION: "VARY",
     PATTERN: "PTRN", "ARP SPEED": "SPD", OCTAVES: "RNGE", DISTANCE: "DIST", "STEP PATTERN": "PTRN", "STEP OCTAVES": "RNGE",
     SPREAD: "SPRD", STRUM: "STRM", ACCENTS: "ACNT", "ACCENT ROTATE": "AROT", "STEP SIZE": "STEP", "LFO DEPTH": "LFO", "LFO RATE": "LRAT", "LFO SHAPE": "SHPE", "LFO DESTINATION": "DEST",
@@ -158,9 +159,14 @@ function tuneView(scope, notesNow, short, ctx, bar = null) {
     return { scope, name: "TUNE", value: notesNow, sub: m ? "MOVED " + movedText(m, ctx.scaleSize) : "", short, bar };
 }
 
+/* a knob's job in a describeKnob context (the knob grid: with and without Shift) */
+export function knobRoleOf(i, ctx) {
+    return knobRole(i, { held: !!ctx.step, mode: ctx.mode, perf: ctx.perf, entry: ctx.entry, perfMove: ctx.perfMove, shift: ctx.shift, ccAll: ctx.ccAll, eucHit: !!ctx.eucHit, drumPad: !!ctx.drumPad, session: !!ctx.session, followPad: !!ctx.followPad, drumType: !!ctx.drumType, ccOff: !!ctx.ccOff });
+}
+
 export function describeKnob(i, ctx) {
     const s = ctx.step;
-    const role = knobRole(i, { held: !!s, mode: ctx.mode, perf: ctx.perf, entry: ctx.entry, perfMove: ctx.perfMove, shift: ctx.shift, ccAll: ctx.ccAll, eucHit: !!ctx.eucHit, drumPad: !!ctx.drumPad, session: !!ctx.session, followPad: !!ctx.followPad, drumType: !!ctx.drumType });
+    const role = knobRoleOf(i, ctx);
     if (!role) return null;
     if (s) {
         const scope = s.index < 0 ? "ALL STEPS" : "STEP " + (s.index + 1);
@@ -211,6 +217,14 @@ export function describeKnob(i, ctx) {
             scope, name: "STRUM", value: s.strm ? s.strm + " MS" : "OFF", short: s.strm ? String(s.strm) : "-",
             bar: { kind: "uni", frac: (s.strm || 0) / STRUM_MAX },
         };
+        case "ccstep": {                                  /* CC mode: this step's value for CC knob i */
+            const slot = ctx.cc[i], x = paramOf(ctx.device || "generic", slot.num, slot.ch === undefined ? -1 : slot.ch);
+            const lane = ctx.motion && ctx.motion["cc" + i];
+            const v = s.index >= 0 && lane && lane[s.index] !== null && lane[s.index] !== undefined ? lane[s.index] : null;
+            return { scope: scope + "  CC " + slot.num, name: x.name, short: v === null ? "--" : String(v), ccShort: x.short,
+                value: v === null ? "--" : String(v), sub: v === null ? "TURN TO SET (NOW " + slot.val + ")" : "DELETE + TOUCH: CLEAR",
+                bar: { kind: "uni", frac: ((v === null ? slot.val : v) - slot.min) / Math.max(1, slot.max - slot.min) } };
+        }
         case "rat": return {
             scope, name: "RATCHETS", value: String(s.rat),
             bar: { kind: "uni", frac: (s.rat - 1) / (RATCHET_MAX - 1) },
@@ -394,20 +408,20 @@ export function describeKnob(i, ctx) {
         }
         return tuneView(ctx.shift ? "GEARS, ALL NOTES, OCTAVES" : "GEARS, ALL NOTES", notesText(ctx.polyNotes[0]), noteName(ctx.polyNotes[0][0]), ctx);
     }
-    case "size": return {
-        scope: "CHORDS", name: "CHORD SIZE", value: CHORD_SIZES[c.size],
-        bar: { kind: "uni", frac: c.size / (CHORD_SIZES.length - 1) },
-    };
-    case "inv": {
-        const n = 3 + c.size;
-        return { scope: "CHORDS", name: "INVERSION", value: INV_NAMES[c.inv] || String(c.inv), bar: { kind: "uni", frac: c.inv / (n - 1) } };
-    }
     case "spread": return {
-        scope: "CHORDS", name: "SPREAD", value: SPREADS[c.spread],
-        bar: { kind: "uni", frac: c.spread / (SPREADS.length - 1) },
+        scope: "CHORDS", name: "SPREAD", value: SPREADS[c.spread || 0], sub: ["CLOSE VOICINGS", "2ND NOTE UP AN OCTAVE", "2ND AND 4TH UP AN OCTAVE"][c.spread || 0],
+        bar: { kind: "uni", frac: (c.spread || 0) / (SPREADS.length - 1) },
+    };
+    case "hold": return {
+        scope: "CHORDS", name: "HOLD", value: HOLDS[c.hold ? 1 : 0], sub: c.hold ? "SOUNDS UNTIL THE NEXT CHORD" : "",
+        bar: { kind: "uni", frac: c.hold ? 1 : 0 },
+    };
+    case "bass": return {
+        scope: "CHORDS", name: "BASS", value: BASSES[c.bass], sub: c.bass ? "THE ROOT, UNDER EACH CHORD" : "",
+        bar: { kind: "uni", frac: c.bass / (BASSES.length - 1) },
     };
     case "strum": return {
-        scope: "CHORDS: NEW STEPS", name: "STRUM", value: c.strum ? c.strum + " MS" : "OFF",
+        scope: "CHORDS: PADS + NEW STEPS", name: "STRUM", value: c.strum ? c.strum + " MS" : "OFF",
         bar: { kind: "uni", frac: c.strum / STRUM_MAX },
     };
     default: return null;

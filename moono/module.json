@@ -1,0 +1,24 @@
+{
+    "id": "moono",
+    "name": "Moono",
+    "abbrev": "MOON",
+    "version": "0.10.0",
+    "description": "Analog-style mono synth: two oscillators, sub and noise into a driven ladder filter, with snappy Minimoog-style envelopes",
+    "dsp": "dsp.so",
+    "api_version": 2,
+    "component_type": "sound_generator",
+    "capabilities": {
+        "audio_out": true,
+        "midi_in": true,
+        "midi_out": false,
+        "chainable": true,
+        "component_type": "sound_generator",
+        "aftertouch": true,
+        "claims_ccs": [
+            62,
+            63,
+            119
+        ]
+    },
+    "ui_chain": "ui_chain.js"
+}

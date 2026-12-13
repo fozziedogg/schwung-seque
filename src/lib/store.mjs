@@ -10,16 +10,42 @@
 import { polyDefaults, POLY_DIV_MAX, POLY_OLD_DEFAULTS } from "./poly.mjs";
 import { GROOVE_RENAMED } from "./groove.mjs";
 import { rangeFromOld } from "./follow.mjs";
-import { TRACKS, STEPS, LENGTHS, LEN_INF, nearestLength, NUDGE_MAX, CONDITIONS, RATCHET_MAX, migrateCondition, migrateCondition2, CC_SLOTS, CC_NAME_MAX, TRANSPOSE_MAX, SPEEDS, OUTPUTS, DIRECTIONS, SPEED_DEFAULT, createTracks, createTrack, STEP_FIELDS } from "./model.mjs";
+import { TRACKS, STEPS, LENGTHS, LEN_INF, nearestLength, NUDGE_MAX, CONDITIONS, RATCHET_MAX, migrateCondition, migrateCondition2, CC_SLOTS, CC_NAME_MAX, TRANSPOSE_MAX, SPEEDS, OUTPUTS, DIRECTIONS, SPEED_DEFAULT, createTracks, createTrack, STEP_FIELDS, chordPerfDefaults, MOONO_SUB, MOONO_POINTS } from "./model.mjs";
 import { SCALES, LAYOUTS, OCTAVE_MIN, OCTAVE_MAX } from "./scales.mjs";
 import { GROUPS, groupOf, emptySet } from "./seqsets.mjs";
 import { BOOLS, PLAY_MODES, EUC_MAX_STEPS, eucDefaults } from "./euclid.mjs";
 import { REPEAT_RATES, REPEAT_DEFAULTS, REPEAT_OLD_DEFAULTS, STUTTER_RATES, STUTTER_DEFAULT } from "./perform.mjs";
-import { restoreLfo, LFO_FREE_RATES } from "./lfo.mjs";
+import { restoreLfo, LFO_FREE_RATES, LFO_SYNC_RATES } from "./lfo.mjs";
 import { DRUM_LANES, drumDefaults, laneSet, saveLane, loadLane, ACCENT_MAX, ACCENT_DEFAULT, kitLive, ROLES, HUM_MAX, toDrumTrack, layoutEmpty, laneNote, laneHasHits } from "./drum.mjs";
 import { deviceOf } from "./devices.mjs";
 import { MODE_DRUM } from "./knobview.mjs";
 import { saveMotion, restoreMotion } from "./motion.mjs";
+/* A MOONO track's automation: sparse { key: { sub: MOONO_SUB, p: [[point, value], ...] } }; and back,
+ * checked. Older saves (2026-12-11, one value a step: { key: [[step, value], ...] }) fill their steps. */
+function saveLocks(m) {
+    if (!m || !Object.keys(m).length) return undefined;
+    const o = {};
+    for (const [k, l] of Object.entries(m)) o[k] = { sub: MOONO_SUB, p: l.map((v, i) => (v === null ? null : [i, v])).filter(Boolean) };
+    return o;
+}
+function restoreLocks(src) {
+    const out = {};
+    if (!src || typeof src !== "object") return out;
+    for (const [k, l] of Object.entries(src).slice(0, 16)) {
+        if (!/^[a-z0-9_]{1,24}$/.test(k)) continue;
+        const old = Array.isArray(l), pts = old ? l : l && Array.isArray(l.p) && l.sub === MOONO_SUB ? l.p : null;
+        if (!pts) continue;
+        const lane = new Array(MOONO_POINTS).fill(null), span = old ? MOONO_SUB : 1, max = old ? STEPS : MOONO_POINTS;
+        let any = false;
+        for (const x of pts) {
+            if (!Array.isArray(x) || !Number.isInteger(x[0]) || x[0] < 0 || x[0] >= max || !Number.isFinite(x[1])) continue;
+            for (let q = 0; q < span; q++) lane[x[0] * span + q] = x[1];
+            any = true;
+        }
+        if (any) out[k] = lane;
+    }
+    return out;
+}
 
 export const FORMAT = 1;
 export const SLOTS = 8;                /* pattern slots per track (Performance) */
@@ -27,6 +53,24 @@ export const SAVE_DIR = "/data/UserData/schwung/seque";
 const COPIES = ["state-a.json", "state-b.json"];
 
 const int = (v, lo, hi, dflt) => (Number.isInteger(v) && v >= lo && v <= hi ? v : dflt);
+
+/* Chords' VOIC / BASS / HOLD: as saved; the short-lived switches layout
+ * (bassOn / strumOn): bass only if it was on, strum 0 if it was off; an
+ * older save: from its INV (-1 = LEAD) and BASS. */
+function restoreChordPerf(c, tr) {
+    const d = chordPerfDefaults();
+    const b = (v, def) => (typeof v === "boolean" ? v : def);
+    if (c && typeof c === "object") {
+        if (c.strumOn === false) tr.strum = 0;
+        return {
+            lead: b(c.lead, d.lead),
+            bass: typeof c.bassOn === "boolean" ? (c.bassOn ? int(c.bass, 1, 2, 1) : 0) : int(c.bass, 0, 2, 0),
+            hold: b(c.hold, d.hold),
+            spread: typeof c.spreadOn === "boolean" ? (c.spreadOn ? int(c.spread, 1, 2, 1) : 0) : int(c.spread, 0, 2, 0),
+        };
+    }
+    return { ...d, lead: tr.chordInv < 0, bass: tr.chordBass, spread: tr.chordSpread };
+}
 
 function saveSet(st) {
     const o = { steps: st.steps.map((n) => n.slice()) };
@@ -85,8 +129,8 @@ export function trackToPlain(t) {
             lenv: 2,                          /* lengths in 1/32 notes, absolute */
             ratev: 2,                         /* rate indices with 1/64T and 1/32T first */
             cc: t.cc.map((c) => ({ ...c })),
-            muted: t.muted, speed: t.speed, mode: t.mode, output: t.output, midiCh: t.midiCh, dir: t.dir, linkSw: t.linkSw, linkCp: t.linkCp, lfo: { ...t.lfo, fms: LFO_FREE_RATES[t.lfo.frate].ms }, device: t.device,
-            chordSize: t.chordSize, chordInv: t.chordInv, chordSpread: t.chordSpread, strum: t.strum, start: t.start, length: t.length, layout: t.layout, octave: t.octave, trans: t.trans, transMomentary: t.transMomentary,
+            muted: t.muted, speed: t.speed, mode: t.mode, output: t.output, midiCh: t.midiCh, dir: t.dir, linkSw: t.linkSw, linkCp: t.linkCp, lfo: { ...t.lfo, fms: LFO_FREE_RATES[t.lfo.frate].ms, sps: LFO_SYNC_RATES[t.lfo.srate].pulses }, device: t.device, mdev: t.mdev, mstate: t.mstate || "", mlocks: saveLocks(t.mlocks),
+            chordSize: t.chordSize, chordInv: t.chordInv, chordSpread: t.chordSpread, chordBass: t.chordBass, strum: t.strum, cperf: { ...t.cperf }, start: t.start, length: t.length, layout: t.layout, octave: t.octave, trans: t.trans, transMomentary: t.transMomentary,
     };
 }
 
@@ -352,11 +396,16 @@ export function restoreTrackInto(tr, src, t) {
         tr.linkCp = int(src.linkCp, 0, 1, 1);
         tr.lfo = restoreLfo(src.lfo);
         tr.device = typeof src.device === "string" && /^[a-z0-9]{1,24}$/.test(src.device) ? src.device : "generic";   /* kept even if not installed now (shown as GENERIC; back when devices.json has it) */
+        tr.mdev = int(src.mdev, 0, 1, 0);
+        tr.mstate = typeof src.mstate === "string" && src.mstate.length < 16384 ? src.mstate : "";   /* MOONO: its sound */
+        tr.mlocks = restoreLocks(src.mlocks);              /* MOONO: its per-step values */                  /* older saves: Move's own instrument */
         tr.dir = int(src.dir, 0, DIRECTIONS.length - 1, 0);
         tr.chordSize = int(src.chordSize, 0, 2, 0);
-        tr.chordInv = int(src.chordInv, 0, 2 + tr.chordSize, 0);
+        tr.chordInv = int(src.chordInv, -1, 2 + tr.chordSize, 0);   /* -1: voice leading (older saves: their inversion) */
+        tr.chordBass = int(src.chordBass, 0, 2, 0);
         tr.chordSpread = int(src.chordSpread, 0, 2, 0);
         tr.strum = int(src.strum, 0, 120, 0);
+        tr.cperf = restoreChordPerf(src.cperf, tr);
         tr.start = int(src.start, 0, STEPS - 1, 0);
         tr.length = int(src.length, 1, STEPS - tr.start, Math.min(16, STEPS - tr.start));
         tr.layout = int(src.layout, 0, LAYOUTS.length - 1, tr.layout);

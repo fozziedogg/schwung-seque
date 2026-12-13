@@ -21,6 +21,8 @@
  * drums (optional): a drum machine's pads, up to 16 of [short, name, note
  * 0-127]: a USB drum track on this device lays its 16 drums out in this
  * order, named (no params: the CC knobs are GENERIC's).
+ * on (optional): "move" = it lives in a Move track's slot (a Schwung synth such
+ * as MOONO), so it's offered for MOVE tracks; otherwise it's USB gear (the default).
  * Anything that doesn't make sense is skipped, never an error.
  */
 
@@ -34,7 +36,7 @@ export const DRUM_MAP_MAX = 16;              /* drums a device (a drum track's 1
 
 /* Generic: plain CC numbers. */
 const GENERIC_PARAMS = Array.from({ length: 128 }, (_, n) => p(n < 100 ? "CC" + n : "C" + n, "CC " + n, n));
-export const GENERIC = { id: "generic", name: "GENERIC", params: GENERIC_PARAMS, knobs: ["CC74", "CC71", "CC73", "CC72", "CC7", "CC10", "CC91", "CC93"], drums: [] };
+export const GENERIC = { id: "generic", name: "GENERIC", params: GENERIC_PARAMS, knobs: ["CC74", "CC71", "CC73", "CC72", "CC7", "CC10", "CC91", "CC93"], drums: [], on: "usb" };
 
 /* The list to choose from: GENERIC, then devices.json's (setDevices). A live binding: importers see the new list. */
 export let DEVICES = [GENERIC];
@@ -69,12 +71,13 @@ export function validDevice(d) {
         notes.add(note);
         drums.push({ short, name: dname, note });
     }
-    if (!params.length) return drums.length ? { id, name, params: GENERIC.params, knobs: GENERIC.knobs.slice(), drums } : null;
+    const on = d.on === "move" ? "move" : "usb";
+    if (!params.length) return drums.length ? { id, name, params: GENERIC.params, knobs: GENERIC.knobs.slice(), drums, on } : null;
     const want = (Array.isArray(d.knobs) ? d.knobs : []).map((s) => clean(s, SHORT_MAX)).filter((s) => shorts.has(s));
     const knobs = [...new Set(want)].slice(0, 8);
     for (const x of params) { if (knobs.length >= 8) break; if (!knobs.includes(x.short)) knobs.push(x.short); }
     while (knobs.length < 8) knobs.push(knobs[knobs.length - 1]);  /* fewer than 8 parameters: the last again */
-    return { id, name, params, knobs, drums };
+    return { id, name, params, knobs, drums, on };
 }
 
 /* A drum machine's name for a note (its drums list), or "". */

@@ -33,6 +33,10 @@ typedef int (*mo_send_fn)(const uint8_t *pkt, int len);   /* host->midi_send_ext
 
 #define MO_ROUTE_USB  1
 #define MO_ROUTE_MOVE 2
+#define MO_ROUTE_SYNTH 4                 /* seque's built-in synth: straight in, at the sample */
+
+/* the built-in synth's input: a channel message for track `lane`, `at` samples into the block */
+typedef void (*mo_synth_fn)(void *ctx, int lane, int at, uint8_t st, uint8_t d1, uint8_t d2);
 
 typedef struct {
     uint8_t pkt[MO_QUEUE][5];            /* the 4-byte USB-MIDI packet + its lane (0xFF: none) */
@@ -42,6 +46,9 @@ typedef struct {
 typedef struct {
     mo_send_fn send;
     mo_send_fn move_send;                /* NULL: Move routing unavailable */
+    mo_synth_fn synth;                   /* NULL: no built-in synth */
+    void *synth_ctx;
+    const int32_t *synth_at;             /* where in the block the engine is (its cur_offset) */
     uint8_t route[16];                   /* MO_ROUTE_* bits per lane (default USB) */
     uint8_t chan[16];                    /* the MIDI channel each lane sends on (default = lane) */
     mo_fifo_t move;                      /* everything routed to Move, in order */
@@ -57,6 +64,7 @@ typedef struct {
 
 void mo_init(midi_out_t *m, mo_send_fn send);
 void mo_set_move_sender(midi_out_t *m, mo_send_fn move_send);
+void mo_set_synth(midi_out_t *m, mo_synth_fn synth, void *ctx, const int32_t *at);
 /* Change a lane's route / channel; notes sounding on it are released where they were sent. */
 void mo_set_route(midi_out_t *m, int ch, int route);
 void mo_set_channel(midi_out_t *m, int lane, int channel);

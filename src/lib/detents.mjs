@@ -8,7 +8,7 @@
 
 export const DETENTS_PER_VALUE = {
     /* few values: 4 detents each */
-    size: 4, inv: 4, spread: 4, rat: 4, speed: 4,
+    size: 4, inv: 4, spread: 4, bass: 4, hold: 4, rat: 4, speed: 4,
     transOct: 4, tuneOct: 4, atuneOct: 4,                  /* Shift: octave jumps */
     /* medium ranges: 2 */
     trans: 2, atune: 2, nudge: 2, dnudge: 2, cond: 2, prob: 2, strum: 2, sstrum: 2, tune: 2, rvel: 2,

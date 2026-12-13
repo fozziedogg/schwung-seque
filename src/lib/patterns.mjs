@@ -25,6 +25,7 @@ export function isEmptyPattern(tr) {
     if (tr.mode === MODE_EUCLID || tr.mode === MODE_GEN || tr.mode === MODE_POLY) return false;
     if (tr.drum && kitHasContent(tr)) return false;
     if (anyMotion(tr)) return false;                     /* recorded motion is content too */
+    if (tr.mlocks && Object.keys(tr.mlocks).length) return false;   /* and a MOONO track's per-step values */
     return !hasNotes(tr) && !Object.values(tr.sets || {}).some(hasNotes);
 }
 

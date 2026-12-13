@@ -2,26 +2,48 @@
 
 A 16-track MIDI step sequencer for [Ableton Move](https://www.ableton.com/move/), running as a
 [Schwung](https://github.com/charlesvestal/schwung) tool. It plays your USB MIDI gear (through
-Move's USB-A port) and Move's own four tracks, with sample-accurate timing from a native DSP plugin.  The idea was to have a sequencer that could control other DAW-less gear in addition to Move's internal tracks, and provide more interesting methods of sequencing.  
+Move's USB-A port), Move's own four tracks and Moono, a mono synth built into seque, all with
+sample-accurate timing from a native DSP plugin. The idea: one sequencer for DAW-less gear and
+Move's internal tracks alike, with more interesting ways to sequence.
 
-- **Seven track modes:** Notes, Chords, Arp, Euclid (two voices - pulse or polyphonic), Gen (a generated
-  line), GEARS (two 4-step sequencers driven by four clock dividers) and Drum (Move drum kits,
-  lane by lane, with Euclidean lanes, accents, rolls and humanize control; or any USB drum machine, each pad a
-  note of its own).
-- **Per step:** velocity, length, nudge, probability, conditions, ratchets, chords.
-- **Live:** a Performance page per track (FOLLOW a chord track's progression, EVOL (evolve notes over time), SHIZ (rhythmic variations), a MIDI LFO, beat repeat,
-  a transpose keyboard) and a Session view with global EVOL+ / SHIZ+ / HUM+ and STUTTER controls.
+- **Seven track modes:** Notes, Chords (triads in key, with chord-type pads, voice leading, bass and
+  strum), Arp, Euclid (two voices, pulse or polyphonic), Gen (a generated line), GEARS (two 4-step
+  sequencers driven by four clock dividers) and Drum (Move drum kits lane by lane, with Euclidean
+  lanes, accents, rolls and humanize; or any USB drum machine, each pad a note of its own).
+- **Moono, built in:** a Moog-style mono synth any track can play, no MIDI or Schwung slot needed.
+- **Per step:** velocity, length, nudge, probability, conditions, ratchets, chords; up to 8 pages
+  (128 steps) a track.
+- **Live:** a Performance page per track (FOLLOW a chord track's progression, EVOL to evolve notes
+  over time, SHIZ for rhythmic variations, a MIDI LFO, beat repeat, a transpose keyboard) and a
+  Session view with global EVOL+ / SHIZ+ / HUM+ and STUTTER.
 - **Patterns, projects, grooves:** 8 patterns per track, 64 projects, SWING or a groove on every
   mode, recording, Capture, undo.
-- **Pass capture (Shift + Record):** the last loop pass exactly as heard (transposes, FOLLOW / HARM,
-  HUM, EVOL / SHIZ, the LFO, probability rolls, CC knob moves) becomes a MIDI only sequence.
-- **CC knobs:** 8 knobs per track for your gear, controllable with the track's MIDI LFO
-- **Screen reader:** with Schwung's screen reader on, the Move says where you are (track, mode,
-  view), each knob's name and value with its units, the menus, and every message on screen.
+- **Pass capture (Shift + Record):** the last loop pass exactly as heard (transposes, FOLLOW,
+  HUM, EVOL / SHIZ, the LFO, probability rolls, CC knob moves) becomes a plain sequence.
+- **CC knobs:** 8 knobs per track for your gear, named from your device profiles, and playable by
+  the track's MIDI LFO.
+- **Screen reader:** with Schwung's screen reader on, the Move says where you are, each knob's
+  name and value, the menus, and every message on screen.
 
-New to seque? Start with the [user manual](USERMANUAL.md). Every control is in [CONTROLS.md](CONTROLS.md); how it's built is in
-[ARCHITECTURE.md](ARCHITECTURE.md). On the Move, Global Settings > System > Help > Seque has a
-short version.
+New to seque? Start with the [user manual](USERMANUAL.md). Every control is in
+[CONTROLS.md](CONTROLS.md); how it's built is in [ARCHITECTURE.md](ARCHITECTURE.md). On the Move,
+Global Settings > System > Help > Seque has a short version.
+
+## Moono, built in
+
+Set a track's Output to **MOONO** (Track settings: Shift + Note/Session) and seque plays a
+Moog-style mono synth itself, every step landing on its sample. Up to two MOONO tracks at once.
+
+- **The sound:** two oscillators, a sub and white / pink noise into a ladder filter with drive;
+  separate amp and filter envelopes; an LFO from slow sweeps up to audio rate; a stereo delay;
+  Mono, Duo or Para voicing.
+- **Its own screen:** press **Sample** on a MOONO track for Moono's pages (PLAY, ENV, OSC, MOD,
+  DELAY, MACRO), with pictures of what each control does. Pads, steps and transport stay seque's.
+- **Modulation:** LFO> and MOD> send the LFO or the mod wheel / pressure to a control of your choice.
+- **Presets and settings:** a jog click opens MENU: Settings, then the factory presets and your own.
+- **Per-step values:** hold steps and turn a knob, or record knob moves, like Move's automation.
+- The sound is saved with the project and goes straight to Move's output (Move's track volume
+  and effects don't touch it). Each Moono uses about 3% of the Move's audio time (5% at Quality High).
 
 ## Install
 
@@ -68,7 +90,9 @@ seque comes with one device profile, **GENERIC** (plain CC numbers). Add your ow
   one it goes on the track's channel.
 - `knobs`: the up to 8 parameters a track's CC knobs start on (the rest follow in list order).
 - `drums` (optional, for drum machines): up to 16 `[short, name, note]`. A USB track set to
-  Type DRUM on this device gets its 16 pads laid out in this order, named on screen.
+  Type KIT on this device gets its 16 pads laid out in this order, named on screen.
+- Optional `"on": "move"`: the device lives in a Move track's slot (a Schwung synth), so it's
+  offered for MOVE tracks. Without it, it's USB gear, offered for USB tracks.
 - Optional `"id"`: what projects remember (default: the name in lower case). Keep it the same if
   you rename a device.
 - Up to 32 devices and 128 parameters each. Entries that don't make sense are skipped.
@@ -77,6 +101,10 @@ Check a file on a computer with `node scripts/devices.mjs devices.json` (it list
 will use and what it skips), copy it to the Move, e.g.
 `scp devices.json ableton@move.local:/data/UserData/schwung/seque/`, and reopen seque. Pick the
 device in Track settings (Shift + Note/Session) > Device.
+
+A Schwung synth in a Move track's slot can be a device too (Moono's is made by its
+`tools/seque_device.mjs`; mark it `"on": "move"`): set the track's Output to a MOVE track, then Device to it, and the CC knobs and
+the LFO's CC play its parameters by name.
 
 ## Your grooves: `grooves.json`
 
@@ -96,6 +124,10 @@ MOVE_HOST=ableton@move.local ./scripts/deploy.sh    # copy it to your Move
 
 `scripts/test.sh` runs the Node and C tests on their own. A tag `vX.Y.Z` matching
 `src/module.json` builds a release on GitHub.
+
+Moono's source, tests and tools are in `moono/` (engine `moono/dsp`, plugin `moono/src/plugin.c`,
+screen `moono/ui`; `bash moono/scripts/test.sh`). The build copies it into `src/` with
+`scripts/sync_moono.sh`: edit `moono/`, never the copies.
 
 ## License
 

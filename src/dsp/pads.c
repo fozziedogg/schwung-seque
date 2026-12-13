@@ -22,8 +22,17 @@ void pads_release(pads_t *p, int pad) {
         else i++;
     }
     pad_slot_t *s = &p->sounding[pad];
-    if (p->ch >= 0) for (int k = 0; k < s->count; k++) mo_note_off(p->out, p->ch, s->notes[k]);
-    s->count = 0;
+    const int n = s->count;
+    s->count = 0;                             /* (so it doesn't count as sounding below) */
+    /* A note another held pad is sounding too (chords sharing notes, played
+     * legato) stays on: its note-off would cut the other chord's. */
+    if (p->ch >= 0) for (int k = 0; k < n; k++) if (!pads_sounding(p, s->notes[k])) mo_note_off(p->out, p->ch, s->notes[k]);
+}
+
+int pads_sounding(const pads_t *p, int note) {
+    for (int i = 0; i < PADS_COUNT; i++)
+        for (int k = 0; k < p->sounding[i].count; k++) if (p->sounding[i].notes[k] == note) return 1;
+    return 0;
 }
 
 void pads_release_all(pads_t *p) {

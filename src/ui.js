@@ -16,7 +16,7 @@ import { createLedSurface, MODE_BUTTON_CCS } from "./lib/leds.mjs";
 import {
     TRACKS, STEPS, PAGE, PAGES, trackColor, trackDim, createTracks, createChordCapture,
     createStepHold, LONG_HOLD_MS, sessionPadTrack, noteName,
-    LENGTH_DEFAULT, VELOCITY_DEFAULT, STEP_FIELDS, stepLength, NUDGE_MAX, CONDITIONS, PROBS, RATCHET_MAX, RVEL_STEP, resetStepValues, SPEEDS, SPEED_DEFAULT, OUTPUTS, DIRECTIONS, dirIndex, TRANSPOSE_MAX,
+    LENGTH_DEFAULT, VELOCITY_DEFAULT, STEP_FIELDS, stepLength, NUDGE_MAX, CONDITIONS, PROBS, RATCHET_MAX, RVEL_STEP, resetStepValues, SPEEDS, SPEED_DEFAULT, OUTPUTS, OUT_MOONO, MOONO_MAX, MOONO_LOCKS, MOONO_SUB, MOONO_POINTS, DIRECTIONS, dirIndex, TRANSPOSE_MAX,
     ARP_PATTERNS, ARP_SPEEDS, ARP_DEFAULTS, LEN_INF, nearestLength, defaultCcSlot, signed, createTrack, nudgeLabel } from "./lib/model.mjs";
 import {
     KEY_NAMES, SCALES, LAYOUTS, LAYOUT_OCTAVES, OCTAVE_MIN, OCTAVE_MAX, OCTAVE_DEFAULT,
@@ -28,15 +28,15 @@ import { SAVE_DIR } from "./lib/store.mjs";
 import { BUILTIN_GROOVES, GROOVE_FILE, grooveList, grooveCommands, SWING_GROOVE } from "./lib/groove.mjs";
 import { createProjects, nameTurn, cleanName, NAME_MAX } from "./lib/projects.mjs";
 import {
-    describeKnob, knobLabel, knobValueLabel, knobRole, knobLedColor, KNOB_WHITE, isDrumTrack, evolOk, spiceOk, EVOL_NOT, SPICE_NOT, MODE_KNOB_HUE, MODE_CHORDS, MODE_SHORT,
+    describeKnob, knobRoleOf, knobLabel, knobValueLabel, knobRole, knobLedColor, KNOB_WHITE, isDrumTrack, evolOk, spiceOk, EVOL_NOT, SPICE_NOT, MODE_KNOB_HUE, MODE_CHORDS, MODE_SHORT,
     MODE_NOTES, MODE_ARP, MODE_EUCLID, MODE_GEN, MODE_POLY, MODE_DRUM,
 } from "./lib/knobview.mjs";
 import {
-    DRUM_LANES, ACCENT_DEFAULT, laneNote, laneOut, laneOfNote, notesToKit, notesSet, applyDrumMap, oneSound, layoutEmpty, TYPE_DRUM, TYPE_KIT, padLane, laneSet, selectLane, laneHasHits, kitHasContent, lanePattern, accentSteps,
+    DRUM_LANES, ACCENT_DEFAULT, laneNote, laneOut, laneOfNote, notesToKit, notesSet, applyDrumMap, oneSound, layoutEmpty, TYPE_MEL, TYPE_DRUM, TYPE_KIT, padLane, laneSet, selectLane, laneHasHits, kitHasContent, lanePattern, accentSteps,
     laneArgs, hitArgs, spicedLane, bakeEuclid, drumDefaults, laneDefaults, ROLES, ROLE_TIGHT, HUM_MAX, eucHitAt, eucVelSteps,
     padTool, padVels, padRolls, DRUM_VELS, ROLL_RATES, CHOKES, nudgeLane,
 } from "./lib/drum.mjs";
-import { buildChord, stackChord, chordName, chordShape, reshapeChord, CHORD_SIZES, SPREADS, STRUM_MAX, STRUM_STEP } from "./lib/chords.mjs";
+import { buildChord, chordShape, reshapeChord, colourChord, padVoicing, COLOURS, COLOUR_PAD0, LEAD_PAD, COLOUR_HUES, BASSES, SPREADS, VOICE_LEAD, STRUM_MAX, STRUM_STEP } from "./lib/chords.mjs";
 import { createHistory, snapTrack, applySnap } from "./lib/history.mjs";
 import { createDetents } from "./lib/detents.mjs";
 import { createLoopEdit } from "./lib/loopedit.mjs";
@@ -58,8 +58,13 @@ import { storedNote, writeRecordedNote, eraseNotes } from "./lib/record.mjs";
 import { SHIFT_STEPS, PAGE_STEP, ICON_FIRST, shiftStepAvailable } from "./lib/shiftsteps.mjs";
 import { ENTRY_ADVANCES, advance, entryLength } from "./lib/stepentry.mjs";
 import { sessionKeyOf, STUTTER_PAD, STUTTER_RATES, STUTTER_DEFAULT, REPEAT_RATES, REPEAT_DEFAULTS, REPEAT_PADS, FILL_PAD, LFO_ON_PAD, LFO_DEST_PAD, FOLLOW_PAD, EVOL_PAD, SPICE_PAD, SLOT_PADS_FIRST, keyOf, keyTranspose, createKeyHold, KB_OCT_MIN, KB_OCT_MAX, KB_LOCK_MAX, moveSendsClock, MOVE_SETTINGS } from "./lib/perform.mjs";
-import { motLane, roleKey, clearMotion, hasMotion, anyMotion, motionCommands } from "./lib/motion.mjs";
+import { MOT_KEYS, motLane, roleKey, clearMotion, hasMotion, anyMotion, motionAt, motionCommands } from "./lib/motion.mjs";
 import { createSpeaker } from "./lib/speech.mjs";
+/* seque: Moono's own screen and knob rings (copied from the moono repo by scripts/sync_moono.sh) */
+import { createController as createMoonoController } from "./lib/moono_controller.mjs";
+import { draw as drawMoono } from "./lib/moono_screen.mjs";
+import { knobColors as moonoKnobColors } from "./lib/moono_leds.mjs";
+import { PARAMS as MOONO_PARAMS, engineValue as moonoEngineValue } from "./lib/moono_pages.mjs";
 import { announce } from "/data/UserData/schwung/shared/screen_reader.mjs";   /* Schwung's screen reader (the Move speaks) */
 import { SLOTS, createPats, isEmptyPattern, clonePattern, keepTrack, blankPattern, slotContent, slotUsed } from "./lib/patterns.mjs";
 
@@ -93,6 +98,7 @@ const MODE_PERFORMANCE = 3;
  * The track keeps playing its mode. Holding a step brings the note pads back. */
 let performanceOn = false;
 let ccAll = false;                /* double-tapped Shift: all 8 knobs = the track's CC knobs (green) */
+function ccMode() { return ccAll && tracks[sel].output === 0; }   /* CC mode: USB tracks only (MOVE / MOONO: Sample is their own) */
 const C_CCALL = 10;               /* the knob rings in CC mode */
 let layerFlashUntil = 0;
 /* A CC knob: send its value (a device parameter on a fixed channel goes there). */
@@ -100,6 +106,49 @@ let layerFlashUntil = 0;
 function sendMotion(t) { for (const [op, a] of motionCommands(tracks[t], t)) dsp(op, a); }
 function sendMotionCc(t, k = -1) {   /* (only a track with motion needs it; k: one knob) */
     tracks[t].cc.forEach((s, i) => { if (k < 0 || k === i) dsp("mcc", [t, i, s.num, s.ch >= 0 ? s.ch : -1, s.val]); });   /* (its value: where nothing's recorded) */
+}
+/* ---- CC knobs into their lanes (Move's automation): recording, a touched CC knob writes its
+ * value into every step the playhead reaches while it is held; CC mode + steps held, a knob sets
+ * those steps' values. One undo a gesture (touch to release); sent to the DSP at most every
+ * CC_REC_SEND_MS while it lasts. */
+const CC_REC_SEND_MS = 40;
+let ccRec = null;                 /* { t, before, sentAt, dirty, last: { knob: step } } */
+function ccRecording() { return recState === "rec" && !!status && !!status.play && view === "note"; }
+function ccRecWrite(t, k, step, v) {
+    if (step < 0) return;
+    const tr = tracks[t];
+    if (!ccRec || ccRec.t !== t) { ccRecEnd(); ccRec = { t, before: clonePattern(tr.motion || {}), sentAt: 0, dirty: false, last: {} }; }
+    if (!tr.motion) tr.motion = {};
+    const key = "cc" + k;
+    if (!tr.motion[key]) tr.motion[key] = new Array(STEPS).fill(null);
+    if (tr.motion[key][step] === v) return;
+    tr.motion[key][step] = v;
+    ccRec.last[k] = step; ccRec.dirty = true;
+    markDirty(); needsDraw = true;
+    ccRecFlush(false);
+}
+function ccRecFlush(now) {
+    if (!ccRec || !ccRec.dirty || (!now && Date.now() - ccRec.sentAt < CC_REC_SEND_MS)) return;
+    sendMotionCc(ccRec.t); sendMotion(ccRec.t);
+    ccRec.dirty = false; ccRec.sentAt = Date.now();
+}
+/* every tick: a held knob, recording, writes each new step the playhead reaches */
+function ccRecTick() {
+    if (!ccRec && touched < 0) return;
+    if (touched >= 0 && roleOf(touched) === "cc" && ccRecording()) {
+        const s = playheadStep(sel), slot = tracks[sel].cc[touched];
+        if (s >= 0 && (!ccRec || ccRec.t !== sel || ccRec.last[touched] !== s)) ccRecWrite(sel, touched, s, slot.val);
+    }
+    ccRecFlush(false);
+}
+function ccRecEnd() {
+    if (!ccRec) return;
+    ccRecFlush(true);
+    const t = ccRec.t, before = ccRec.before, after = clonePattern(tracks[t].motion || {});
+    ccRec = null;
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    const put = (m) => { tracks[t].motion = clonePattern(m); sendMotionCc(t); sendMotion(t); markDirty(); needsDraw = true; };
+    history.custom(() => put(before), () => put(after));
 }
 function sendCcSlot(t, slot) { if (slot.ch >= 0) dsp("ccc", [t, slot.ch, slot.num, slot.val]); else dsp("cc", [t, slot.num, slot.val]); }
 /* Who the pads play for: nobody in Session view, or in Performance (unless a step is held). */
@@ -438,7 +487,7 @@ function perfRelease() {
 
 /* ---- Performance, Move knob layer ----
  * A track playing Move's own instrument (Output MOVE, MIDI channel 1-4 =
- * Move track 1-4): Shift + Sample (any page) and the knobs, their touch, the jog,
+ * Move track 1-4): Sample (any page) and the knobs, their touch, the jog,
  * Back, Shift and the screen go to Move's own editor for that Move track
  * (Schwung co-run, CORUN_TARGET_MOVE_NATIVE), so its parameters and their
  * pages are Move's, named and drawn by Move. seque keeps the pads, steps,
@@ -448,6 +497,28 @@ let moveLayer = null;             /* { t, mt, ticks } while the knobs are Move's
 const KNOB_CCS = [71, 72, 73, 74, 75, 76, 77, 78, 51];   /* the knob rings, and Back (Move's while it has the screen) */
 const corunGrp = (name, bit) => (typeof globalThis[name] === "number" ? globalThis[name] : bit);
 function moveTrackOf(tr) { return tr.output === 1 && tr.midiCh <= 3 ? tr.midiCh : -1; }
+/* A MOVE track on Move's own instrument (its knobs: Move's, Sample), not a device's CCs. */
+function moveOwn(tr) { return tr.output === 1 && !tr.mdev; }
+/* Track settings' Device list: GENERIC (on MOVE: Move's own instrument) and the devices that
+ * live on that output (devices.json "on": "move" for a Move slot, otherwise USB gear); the
+ * track's current one too, so an old project still shows what it has. */
+function deviceChoices(tr) {
+    const on = tr.output === 1 ? "move" : "usb";
+    return DEVICES.filter((d) => d.id === "generic" || d.on === on || d.id === tr.device);
+}
+/* Track settings' Output, one list with the channel (user 2026-12-12): Move's tracks 1-4, USB channels 1-16, MOONO */
+const OUT_CHOICES = [
+    ...[0, 1, 2, 3].map((ch) => ({ out: 1, ch, label: "MOVE T" + (ch + 1) })),
+    ...Array.from({ length: 16 }, (_, ch) => ({ out: 0, ch, label: "USB " + (ch + 1) })),
+    { out: OUT_MOONO, ch: -1, label: "MOONO" },
+];
+function outChoice(tr) { return tr.output === OUT_MOONO ? OUT_CHOICES.length - 1 : tr.output === 1 ? Math.min(3, tr.midiCh) : 4 + tr.midiCh; }
+/* Type, the same three on every output: MEL; DRUM = one sound (no key, no follow); KIT = the
+ * 16-pad kit (USB / MOONO: Drum mode's lanes; MOVE: Move's drum rack, Drum mode). MOONO: no KIT. */
+function trackType(tr) {
+    if (tr.output === 1) return tr.mode === MODE_DRUM ? TYPE_KIT : Math.min(TYPE_DRUM, tr.dtype);
+    return tr.mode !== MODE_DRUM ? TYPE_MEL : tr.dtype === TYPE_KIT ? TYPE_KIT : TYPE_DRUM;
+}
 function startMoveLayer() {
     const tr = tracks[sel], mt = moveTrackOf(tr);
     if (mt < 0) { showWarning(["MOVE KNOBS:", "MIDI CH MOVE T1-T4"]); return; }
@@ -630,6 +701,9 @@ function setSessionKbOctave(d) {
 /* The selected track muted: its Session pad and the Mute button blink. */
 const MUTE_BLINK_MS = 350;
 function muteBlinkOn() { return Math.floor(Date.now() / MUTE_BLINK_MS) % 2 === 0; }
+const LEAD_PULSE_MS = 400;
+let leadPulseWas = -1;
+function leadPulseOn() { return Math.floor(Date.now() / LEAD_PULSE_MS) % 2 === 0; }
 let muteBlinkWas = -1;
 function sessionPadColor(i) {
     if (i === STUTTER_PAD) return gStutOn ? C_WHITE : C_PERFORMANCE_DIM;
@@ -721,6 +795,13 @@ let padMap = [];                  /* note per pad for the selected track, -1 = n
                                    * (Chords mode: each pad's chord root) */
 let padChords = [];               /* Chords mode: each pad's voiced chord, or null */
 let lastChordName = "";           /* Chords mode: the chord last played */
+const colourHeld = new Set();      /* Chords mode: the colour buttons (top pad row) held */
+let padUpper = [];                 /* Chords mode: each pad's chord without its bass (voice leading follows these) */
+let chordPrev = [];                /* per track: the last chord played on the pads, for voice leading */
+let sentChords = [];               /* what each pad's pchd last said (only changes are sent) */
+let sentHold = -1;                 /* the DSP's HOLD, as last sent */
+/* Chords: the chord types held now (none: plain triads) */
+function chordColours() { return COLOURS.filter((c) => colourHeld.has(c)); }
 const menu = createMenu();
 
 /* ---- saving ---- */
@@ -732,11 +813,321 @@ const projects = createProjects({
     ensureDir: (p) => { if (typeof host_ensure_dir === "function") host_ensure_dir(p); },
 }, SAVE_DIR);
 let dirty = false, changedAt = 0;
-const SAVED_OPS = new Set(["stp", "mute", "pads", "pmap", "src", "bpm", "clko", "loop", "spd", "rout", "och", "mutm", "svar", "dir", "swg", "grv", "arp", "latch", "scl", "fvel", "met", "cc", "sstm", "pstr", "pchd"]);
+const SAVED_OPS = new Set(["stp", "mute", "pads", "pmap", "src", "bpm", "clko", "loop", "spd", "rout", "och", "mutm", "svar", "dir", "swg", "grv", "arp", "latch", "scl", "fvel", "met", "cc", "sstm", "pstr"]);   /* not pchd: voice leading resends pads on every chord (the knobs mark it) */
 function markDirty() { dirty = true; changedAt = Date.now(); }
 function settingsNow() { return { root, scale, src, bpm10, clockOut, swing, groove, grooveAmt, gTrans, gEvol, gShiz, gHum, gStut, gStutDrums, grooveMel, velocity, length, sel, fullVel, quant, metro, metroLevel, countIn, recMode, patQuant, linkSwitch, linkCopy, mutMode, chordSrc, repRates: repRates.slice(), kbLock: kbLock.slice() }; }
+/* ---- seque: the built-in Moono ----
+ * A MOONO track is an instance of Moono's slot synth inside the DSP ("mno:<track>:<key>" reaches
+ * it). Sample on it hands the screen and the knobs to Moono's own interface (its pages,
+ * pictures, Shift layers and rings) while seque keeps the pads, steps and transport; Sample or
+ * Back (Moono's own Back first: its preset list, an assignment) comes back. */
+const MOONO_G = {
+    clear_screen: (...a) => clear_screen(...a), print: (...a) => print(...a),
+    fill_rect: (...a) => fill_rect(...a), draw_rect: (...a) => draw_rect(...a),
+    draw_line: (...a) => draw_line(...a), text_width: (...a) => text_width(...a),
+    set_pixel: (x, y, c) => (typeof set_pixel === "function" ? set_pixel(x, y, c) : fill_rect(x, y, 1, 1, c)),
+    set_font: (p) => useFont(p),
+};
+const MOONO_REDRAW_MS = 250;
+let moonoLayer = null;                                  /* { t, ctl, drawnAt } */
+const moonoPending = [];                                /* [track, state]: sounds to give once its route is sent */
+/* Moono's saved presets, on the Move: { over: { <factory index>: { name, state } }, user: [...] }.
+ * MOONO_FACTORY_EDIT: the factory ones (INIT too) can be saved over, while they're being tuned
+ * (user 2026-12-12); then they go into the plugin and this goes back to false. */
+const MOONO_PRESET_FILE = "moono-presets.json", MOONO_FACTORY_EDIT = false;   /* (locked 2026-12-12: the user's tuned ones are in the plugin) */
+const moonoPresetStore = {
+    load() {
+        try {
+            const j = JSON.parse((typeof host_read_file === "function" && host_read_file(SAVE_DIR + "/" + MOONO_PRESET_FILE)) || "{}");
+            const ok = (x) => x && typeof x.name === "string" && typeof x.state === "string";
+            const over = {};
+            if (MOONO_FACTORY_EDIT && j.over) for (const [k, v] of Object.entries(j.over)) if (ok(v) && /^\d+$/.test(k)) over[k] = v;
+            return { over, user: Array.isArray(j.user) ? j.user.filter(ok) : [] };
+        } catch (_e) { return { over: {}, user: [] }; }
+    },
+    save(p) {
+        if (typeof host_write_file !== "function") return false;
+        try { return !!host_write_file(SAVE_DIR + "/" + MOONO_PRESET_FILE, JSON.stringify({ over: p.over, user: p.user }, null, 1)); } catch (_e) { return false; }
+    },
+    factoryEditable: () => MOONO_FACTORY_EDIT,
+};
+function moonoIo(t) {
+    return {
+        presetStore: moonoPresetStore,
+        toast: (text) => showToast(text, 1500),
+        get: (k) => {
+            const h = moonoHeldStep(t), lane = h >= 0 && tracks[t].mlocks ? tracks[t].mlocks[k] : null;
+            if (lane && lane[h * MOONO_SUB] !== null && lane[h * MOONO_SUB] !== undefined) return String(moonoPanelValue(k, lane[h * MOONO_SUB]));   /* a held step: its value */
+            if (typeof host_module_get_param !== "function") return null;
+            const v = host_module_get_param("mno:" + t + ":" + k);
+            return v === undefined || v === null ? null : String(v);
+        },
+        set: (k, v) => {
+            const lockable = moonoLockable(k);
+            if (lockable && v === "default" && moonoHeldStep(t) < 0 && tracks[t].mlocks && tracks[t].mlocks[k]) {   /* Delete + touch, automated: its automation goes (as on Move), the knob stays */
+                mlockClear(t, k);
+                return;
+            }
+            if (lockable && moonoHeldStep(t) >= 0) {           /* steps held: their values, not the knob's */
+                hold.knobEdit();
+                for (const h of heldSteps()) mlockWriteStep(t, k, h, v === "default" ? null : moonoEng(k, parseFloat(v)));
+                return;
+            }
+            if (typeof host_module_set_param === "function") host_module_set_param("mno:" + t + ":" + k, String(v));
+            if (lockable && v !== "default" && ccRecording()) mlockRecord(t, k, moonoEng(k, parseFloat(v)));   /* recording */
+        },
+    };
+}
+/* ---- a MOONO track's automation (Move's, for Moono's own controls). Kept per point: MOONO_SUB a
+ * step (a 1/16's pulses). Recording: a touched knob writes every point the playhead passes, as it
+ * moves (over whatever was there, a step's own values too), and plays back glided, as turned.
+ * Steps held: a knob sets their whole steps (stepped: at once at the step). Delete + touch: its
+ * automation goes. Where there is none, the knob's own value. Up to MOONO_LOCKS controls a track;
+ * one undo a gesture. Engine units (tr.mlocks), sent as "mnl:<track>" (synth.c). */
+function moonoLockable(k) { const p = MOONO_PARAMS[k]; return (!!p && k !== "quality" && !/^macro/.test(k)) || /^macro\d_v$/.test(k); }
+/* a screen control's lane key: a macro's is its knob's ("macro1" -> "macro1_v"), kept in panel units */
+function moonoLockKey(k) { const p = MOONO_PARAMS[k]; return (p && p.io) || k; }
+function moonoEng(k, v) { const p = MOONO_PARAMS[k]; return p && !p.io ? moonoEngineValue(p, v) : v; }
+function moonoHeldStep(t) { return t === sel && view === "note" ? hold.held : -1; }
+function moonoPanelValue(k, e) {                        /* engine units -> the panel's (moono_pages.mjs) */
+    const p = MOONO_PARAMS[k];
+    if (!p) return e;
+    if (p.kind === "enum") return Math.round(e);
+    if (p.kind === "bipolar") return Math.round((e - 0.5) * 10 * 10000) / 10000;
+    if (p.kind === "semis") return Math.round((e - 0.5) * 48 * 100) / 100;
+    return Math.round(e * 10 * 10000) / 10000;
+}
+function playheadPoint(t) {                             /* the playhead to the point: step * MOONO_SUB + its pulse */
+    const s = playheadStep(t);
+    if (s < 0) return -1;
+    const pps = SPEEDS[tracks[t].speed].pps;
+    return s * MOONO_SUB + Math.floor((Math.max(0, trackPul(t)) % pps) * MOONO_SUB / pps);
+}
+let mlRec = null;                                       /* { t, before, dirty, full, sentAt, last: { key: [point, value] }, lo, hi } */
+let mlFullAt = 0;
+function mlockLane(t, k, make) {
+    const tr = tracks[t];
+    if (!tr.mlocks) tr.mlocks = {};
+    if (!mlRec || mlRec.t !== t) { mlockEnd(); mlRec = { t, before: clonePattern(tr.mlocks), dirty: false, full: false, sentAt: 0, last: {}, lo: {}, hi: {} }; }
+    let lane = tr.mlocks[k];
+    if (!lane && make) {
+        if (Object.keys(tr.mlocks).length >= MOONO_LOCKS) {
+            if (Date.now() - mlFullAt > 1500) { mlFullAt = Date.now(); showToast(MOONO_LOCKS + " CONTROLS HAVE AUTOMATION ALREADY"); }
+            return null;
+        }
+        lane = tr.mlocks[k] = new Array(MOONO_POINTS).fill(null);
+    }
+    return lane || null;
+}
+function mlockPut(t, k, from, to, ev0, ev1) {           /* points from..to: ev0 -> ev1 (null: none) */
+    if (from < 0 || to >= MOONO_POINTS || to < from) return;
+    const lane = mlockLane(t, k, ev1 !== null);
+    if (!lane) return;
+    let changed = false;
+    for (let p = from; p <= to; p++) {
+        const e = ev1 === null ? null : Math.round((ev0 + (ev1 - ev0) * (to > from ? (p - from) / (to - from) : 1)) * 100000) / 100000;
+        if (lane[p] !== e) { lane[p] = e; changed = true; }
+    }
+    if (!changed) return;
+    if (!lane.some((x) => x !== null)) { delete tracks[t].mlocks[k]; mlRec.full = true; }   /* (the slots move: all of it again) */
+    mlRec.lo[k] = Math.min(mlRec.lo[k] ?? from, from); mlRec.hi[k] = Math.max(mlRec.hi[k] ?? to, to);
+    mlRec.dirty = true;
+    markDirty(); needsDraw = true;
+    mlockFlush(false);
+}
+function mlockWriteStep(t, k, step, ev) { if (step >= 0 && step < STEPS) mlockPut(t, k, step * MOONO_SUB, step * MOONO_SUB + MOONO_SUB - 1, ev, ev); }
+function mlockRecord(t, k, ev) {                        /* recording: up to the playhead's point, from the last one written */
+    const p = playheadPoint(t);
+    if (p < 0) return;
+    if (!mlRec || mlRec.t !== t) mlockLane(t, k, false);
+    const last = mlRec.last[k];
+    if (last && p > last[0] && p - last[0] <= 2 * MOONO_SUB) mlockPut(t, k, last[0] + 1, p, last[1], ev);   /* the points in between: on the way */
+    else mlockPut(t, k, p, p, ev, ev);
+    if (mlRec) mlRec.last[k] = [p, ev];
+}
+/* A MOONO track's CC lanes (recorded with CC knobs, before MOONO tracks lost them) become its
+ * Moono automation, by Moono's own CC map (the DSP's "cc:<n>:<v>"), so they show and can be erased. */
+function moonoAdoptMotion(t) {
+    const tr = tracks[t];
+    if (!anyMotion(tr) || typeof host_module_get_param !== "function") return;
+    if (!tr.mlocks) tr.mlocks = {};
+    let made = 0;
+    MOT_KEYS.forEach((mk, i) => {
+        if (!hasMotion(tr, mk)) return;
+        const num = tr.cc[i] ? tr.cc[i].num : -1;
+        tr.motion[mk].forEach((v, s) => {
+            if (v === null || num < 0) return;
+            const r = host_module_get_param("mno:" + t + ":cc:" + num + ":" + Math.round(v));
+            const m = r === undefined || r === null ? null : /^([a-z0-9_]+) (-?[0-9.]+)$/.exec(String(r));
+            if (!m) return;
+            if (!tr.mlocks[m[1]]) {
+                if (Object.keys(tr.mlocks).length >= MOONO_LOCKS) return;
+                tr.mlocks[m[1]] = new Array(MOONO_POINTS).fill(null);
+            }
+            const lane = tr.mlocks[m[1]], e = Math.round(parseFloat(m[2]) * 100000) / 100000;
+            if (lane[s * MOONO_SUB] === null) { for (let q = 0; q < MOONO_SUB; q++) lane[s * MOONO_SUB + q] = e; made++; }
+        });
+        clearMotion(tr, mk); dsp("mclr", [t, motLane(mk)]);
+    });
+    markDirty(); needsDraw = true;
+    if (made) showToast("T" + (t + 1) + ": CC LANES ARE MOONO AUTOMATION NOW");
+}
+function mlockClear(t, k) {
+    mlockLane(t, k, false);                              /* (opens the gesture: one undo) */
+    delete tracks[t].mlocks[k];
+    mlRec.full = true; mlRec.dirty = true; markDirty(); needsDraw = true;
+    mlockFlush(true);
+    showToast((MOONO_PARAMS[k] ? MOONO_PARAMS[k].name : k).toUpperCase() + " AUTOMATION CLEARED");
+}
+function mlockFlush(now) {
+    if (!mlRec || !mlRec.dirty || (!now && Date.now() - mlRec.sentAt < CC_REC_SEND_MS)) return;
+    if (mlRec.full) sendMoonoLocks(mlRec.t);
+    else for (const k of Object.keys(mlRec.lo)) sendMoonoLane(mlRec.t, k, mlRec.lo[k], mlRec.hi[k]);   /* only what changed */
+    mlRec.dirty = false; mlRec.full = false; mlRec.lo = {}; mlRec.hi = {}; mlRec.sentAt = Date.now();
+}
+function mlockEnd() {
+    if (!mlRec) return;
+    mlockFlush(true);
+    const t = mlRec.t, before = mlRec.before, after = clonePattern(tracks[t].mlocks || {});
+    mlRec = null;
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    const put = (m) => { tracks[t].mlocks = clonePattern(m); sendMoonoLocks(t); markDirty(); needsDraw = true; };
+    history.custom(() => put(before), () => put(after));
+}
+const MNL_CHUNK = 96;                                   /* values a message */
+function sendMoonoLane(t, k, lo = 0, hi = MOONO_POINTS - 1) {   /* points lo..hi of one control ("x" none); its slot = its place in tr.mlocks */
+    if (tracks[t].output !== OUT_MOONO || typeof host_module_set_param !== "function") return;
+    const keys = Object.keys(tracks[t].mlocks || {}), slot = keys.indexOf(k), lane = slot >= 0 ? tracks[t].mlocks[k] : null;
+    if (!lane) return;
+    const val = (v) => (v === null || v === undefined ? "x" : String(v));
+    let p = lo;
+    while (p <= hi) {
+        while (p <= hi && lane[p] === null) p++;          /* (the DSP's lane starts empty: runs of values only) */
+        if (p > hi) break;
+        let end = p;
+        while (end <= hi && end - p < MNL_CHUNK && (lane[end] !== null || (end + 1 <= hi && lane[end + 1] !== null))) end++;
+        const vals = [];
+        for (let q = p; q < end; q++) vals.push(val(lane[q]));
+        host_module_set_param("mnl:" + t, slot + " " + k + " " + p + " " + vals.join(" "));
+        p = end;
+    }
+    if (lo > 0 || hi < MOONO_POINTS - 1) {                 /* a range: its emptied points too */
+        let q = lo;
+        while (q <= hi) {
+            if (lane[q] !== null) { q++; continue; }
+            let end = q;
+            while (end <= hi && lane[end] === null && end - q < MNL_CHUNK) end++;
+            host_module_set_param("mnl:" + t, slot + " " + k + " " + q + " " + new Array(end - q).fill("x").join(" "));
+            q = end;
+        }
+    }
+}
+function sendMoonoLocks(t) {
+    if (tracks[t].output !== OUT_MOONO || typeof host_module_set_param !== "function") return;
+    flushOutbox();                                       /* (its route first) */
+    host_module_set_param("mnl:" + t, "all -");
+    for (const k of Object.keys(tracks[t].mlocks || {})) sendMoonoLane(t, k);
+}
+const moonoPage = {};                                /* each track's Moono page, as it was left (this session) */
+function startMoonoLayer(t) {
+    if (moveLayer) stopMoveLayer();
+    flushOutbox();                                       /* its route first */
+    const ctl = createMoonoController(moonoIo(t));
+    ctl.open();
+    if (moonoPage[t]) ctl.setPage(moonoPage[t]);         /* back where it was left */
+    moonoLayer = { t, ctl, drawnAt: 0, touched: -1 };
+    ctl.marked = (k) => !!(tracks[t].mlocks && tracks[t].mlocks[moonoLockKey(k)]);   /* automated: underlined, its knob blinks */
+    ctl.stepHas = (k) => {                                /* a held step's own value (highlighted) */
+        const h = moonoHeldStep(t), l = h >= 0 && tracks[t].mlocks ? tracks[t].mlocks[moonoLockKey(k)] : null;
+        return !!l && l.slice(h * MOONO_SUB, h * MOONO_SUB + MOONO_SUB).some((x) => x !== null);
+    };
+    ctl.setShift(false);
+    needsDraw = true; paintLeds();
+}
+function stopMoonoLayer() {
+    moonoDel = null;
+    if (!moonoLayer) return;
+    const t = moonoLayer.t;
+    moonoPage[t] = moonoLayer.ctl.state.page;
+    moonoLayer = null;
+    readMoonoSound(t); markDirty();                      /* what was dialled in is saved with the project */
+    needsDraw = true; paintLeds();
+}
+function readMoonoSound(t) {
+    if (tracks[t].output !== OUT_MOONO || typeof host_module_get_param !== "function") return;
+    const v = host_module_get_param("mno:" + t + ":state");
+    if (typeof v === "string" && v.length) tracks[t].mstate = v;
+}
+function readMoonoSounds() { tracks.forEach((tr, t) => { if (tr.output === OUT_MOONO) readMoonoSound(t); }); }
+/* a project loaded (or a track's route sent): its saved sound to the voice, after the route */
+function giveMoonoSound(t) { if (tracks[t].output === OUT_MOONO) moonoPending.push([t, tracks[t].mstate || null]); }   /* (and its per-step values) */
+function moonoTick() {
+    while (moonoPending.length) {
+        const [t, st] = moonoPending.shift();
+        if (tracks[t].output !== OUT_MOONO || typeof host_module_set_param !== "function") continue;
+        if (st !== null) host_module_set_param("mno:" + t + ":state", st);
+        moonoAdoptMotion(t);
+        sendMoonoLocks(t);                               /* (bases taken from the sound just given) */
+    }
+    if (!moonoLayer) { if (mlRec) mlockEnd(); return; }
+    if (tracks[moonoLayer.t].output !== OUT_MOONO) { stopMoonoLayer(); return; }   /* its track left MOONO */
+    const now = Date.now(), ctl = moonoLayer.ctl;
+    if (moonoLayer.touched >= 0 && ccRecording() && moonoHeldStep(moonoLayer.t) < 0) {   /* recording: the touched knob, every point passed */
+        const k0 = ctl.target(moonoLayer.touched), k = k0 && moonoLockKey(k0), v = k0 ? ctl.state.values[k0] : null;
+        if (k && moonoLockable(k) && v !== null && v !== undefined) mlockRecord(moonoLayer.t, k, moonoEng(k, v));
+    }
+    if (mlRec && moonoLayer.touched < 0 && hold.held < 0) mlockEnd();   /* the gesture's over: one undo */
+    {   /* a step held: the knobs show its values (and the pictures draw them); let go, the knobs' own */
+        const h = moonoHeldStep(moonoLayer.t), n = heldSteps().length;
+        const label = h >= 0 ? "STEP " + (h + 1) + (n > 1 ? " +" + (n - 1) : "") : null;
+        if (label !== ctl.state.heldLabel) { ctl.state.heldLabel = label; ctl.refresh(); }
+    }
+    mlockFlush(false);
+    ctl.poll(now);
+    if (!menu.open && (ctl.state.dirty || now - moonoLayer.drawnAt >= MOONO_REDRAW_MS)) needsDraw = true;
+    if (tickCount % 4 === 0) {                           /* RATE pulses; an automated control's knob blinks */
+        const want = moonoKnobColors(ctl), off = Math.floor(now / 300) % 2;
+        for (let k = 0; k < 8; k++) leds.button(CC_KNOB1 + k, off && ctl.marked(ctl.target(k)) ? C_DARKGREY : want[k]);
+    }
+}
+const moonoDelta = (v) => (v >= 1 && v <= 63 ? v : v >= 65 && v <= 127 ? v - 128 : 0);
+/* Moono's screen has the knobs, their touches, the jog, the arrows, Delete, Shift and Back; Sample
+ * comes back; the rest (pads, steps, transport, track select) is still seque's. A menu opened
+ * over it has them all until it closes. */
+let moonoDel = null;
+let moonoPressure = -1;                                  /* a pad's pressure for the MOONO track, to send (-1: none) */                                     /* Delete on Moono's screen: { at, used } while held */
+function moonoInput(type, d1, d2) {
+    if (menu.open) return false;
+    const ctl = moonoLayer.ctl, now = Date.now(), press = d2 > 0;
+    if (moonoDel && d1 !== CC_DELETE && d1 !== CC_SHIFT && press && (type === 0x90 || type === 0xB0)) moonoDel.used = true;   /* Delete + something: not a clear */
+    if (type === 0x90 || type === 0x80) {
+        if (d1 > 7) return false;
+        const on = type === 0x90 && d2 >= 64;
+        ctl.knobTouch(d1, on, now);
+        if (on) moonoLayer.touched = d1; else if (moonoLayer.touched === d1) moonoLayer.touched = -1;
+        needsDraw = true; return true;
+    }
+    if (type !== 0xB0) return false;
+    if (d1 >= CC_KNOB1 && d1 < CC_KNOB1 + 8) { ctl.setShift(shift); ctl.knobTurn(d1 - CC_KNOB1, moonoDelta(d2), now); markDirty(); }
+    else if (d1 === CC_JOG) ctl.jog(moonoDelta(d2), now);
+    else if (d1 === CC_JOG_CLICK) { if (press) ctl.jogClick(); markDirty(); }
+    else if (d1 === CC_LEFT || d1 === CC_RIGHT) { if (press) ctl.arrow(d1 === CC_LEFT ? -1 : 1); }
+    else if (d1 === CC_DELETE) {                        /* held alone: clear the track, as on seque's side; + a knob: that knob */
+        deleteHeld = false; ctl.setDelete(press);
+        if (press) moonoDel = { at: now, used: false };
+        else { if (moonoDel && !moonoDel.used) showToast("HOLD DELETE TO CLEAR", 1200); moonoDel = null; }
+    }
+    else if (d1 === CC_SHIFT) { shift = press; shiftUsed = true; ctl.setShift(press); paintLeds(); }
+    else if (d1 === CC_BACK) { if (press && !ctl.back()) stopMoonoLayer(); }
+    else if (d1 === CC_SAMPLE) { if (press) stopMoonoLayer(); }
+    else return false;
+    needsDraw = true;
+    return true;
+}
+
 function saveNow() {
     if (!dirty) return;
+    readMoonoSounds();
     try { if (projects.save(settingsNow(), tracks, pats)) dirty = false; } catch (_e) { /* retry on the next change */ }
 }
 let touched = -1;                 /* knob being touched, 0-7 */
@@ -1282,7 +1673,7 @@ function copyTrack(t) {
             kind: "track", from: t, snap: snapTrack(tracks[t]), start: tracks[t].start, len: tracks[t].length, mode: tracks[t].mode,
             euc: { op: tracks[t].euc.op, v: tracks[t].euc.v.map(copyVoice) },
             gen: { ...tracks[t].gen, pool: tracks[t].gen.pool.slice() }, genBase: tracks[t].genBase,
-            poly: JSON.parse(JSON.stringify(tracks[t].poly)),
+            poly: JSON.parse(JSON.stringify(tracks[t].poly)), cperf: JSON.parse(JSON.stringify(tracks[t].cperf)), strum: tracks[t].strum,
             drum: { accent: tracks[t].accent, lanes: JSON.parse(JSON.stringify(tracks[t].drum.lanes)) },
         };
         showToast("T" + (t + 1) + " COPIED");
@@ -1300,6 +1691,7 @@ function copyTrack(t) {
         tr.euc = { op: clip.euc.op, v: clip.euc.v.map(copyVoice) };
         tr.gen = { ...clip.gen, pool: clip.gen.pool.slice() }; tr.genBase = clip.genBase;
         if (clip.poly) tr.poly = JSON.parse(JSON.stringify(clip.poly));
+        if (clip.cperf) { tr.cperf = JSON.parse(JSON.stringify(clip.cperf)); tr.strum = clip.strum; }
         if (clip.drum) { tr.accent = clip.drum.accent; tr.drum.lanes = JSON.parse(JSON.stringify(clip.drum.lanes)); }
         sendEuc(t); sendGen(t); sendPoly(t); sendDrum(t);
         if (tr.start !== clip.start || tr.length !== clip.len) {
@@ -1336,6 +1728,7 @@ function clearWholeTrack(t) {
     tr.drum = drumDefaults();                            /* the live steps (lane 1's) were emptied above */
     tr.trans = 0; tr.mutAmt = 0; tr.spice = 0;
     if (clearMotion(tr)) dsp("mclr", [t, -1]);
+    if (tr.mlocks && Object.keys(tr.mlocks).length) { tr.mlocks = {}; sendMoonoLocks(t); }
     if (kbLock[t]) { kbLock[t] = 0; dsp("ktr", [t, 0]); }
     applyMutation(t);
     resendAll(t);
@@ -1347,20 +1740,29 @@ function clearWholeTrack(t) {
     showToast("T" + (t + 1) + " CLEARED");
 }
 
+/* a MOONO track's automation: cleared with the track, whatever its mode (user 2026-12-12) */
+function clearMoonoAuto(t) {
+    const tr = tracks[t];
+    if (!tr.mlocks || !Object.keys(tr.mlocks).length) return false;
+    tr.mlocks = {}; sendMoonoLocks(t); markDirty();
+    return true;
+}
 function clearTrack(t) {
     const tr = tracks[t];
     /* Arp / Euclid / Gen: clearing also puts every knob back to its default,
      * and Gen's / Euclid's notes too (Gen: C2, walking the scale; Euclid: the
      * voices' C2 / G2). Euclid's hits and Gen's density go to 0, so the track
      * is silent until you turn them up. */
-    if (tr.mode === MODE_DRUM) { clearLane(t, tr.drum.sel); return; }   /* Drum: the selected drum's lane (the kit: Session view) */
+    if (tr.mode === MODE_DRUM) { clearMoonoAuto(t); clearLane(t, tr.drum.sel); return; }   /* Drum: the selected drum's lane (the kit: Session view) */
     if (tr.mode === MODE_POLY) {
+        clearMoonoAuto(t);
         tr.poly = polyCleared();
         sendPoly(t); markDirty(); paintLeds();
         showToast("T" + (t + 1) + " CLEARED, KNOBS RESET");
         return;
     }
     if (tr.mode === MODE_GEN) {
+        clearMoonoAuto(t);
         tr.gen = { ...GEN_DEFAULTS, ...GEN_LINE_DEFAULTS, pool: [], dens: 0 };
         tr.genBase = -1;
         delete tr.gen.base;
@@ -1369,6 +1771,7 @@ function clearTrack(t) {
         return;
     }
     if (tr.mode === MODE_EUCLID) {
+        clearMoonoAuto(t);
         tr.euc.op = 0;
         tr.euc.v = tr.euc.v.map((v, k) => ({ ...copyVoice(EUC_VOICE_DEFAULTS[k]), hits: 0 }));
         sendEuc(t); markDirty(); paintLeds();
@@ -1383,11 +1786,18 @@ function clearTrack(t) {
         if (tr.speed !== SPEED_DEFAULT) { tr.speed = SPEED_DEFAULT; dsp("spd", [t, SPEEDS[SPEED_DEFAULT].pps]); }
         markDirty();
     }
-    if (!tr.steps.some((n) => n.length)) { showToast("T" + (t + 1) + (tr.mode === MODE_ARP ? " KNOBS RESET" : " EMPTY")); return; }
-    history.checkpoint(t, gid, tr);
+    const auto = !!(tr.mlocks && Object.keys(tr.mlocks).length);   /* a MOONO track's automation goes with it (user 2026-12-11) */
+    if (!tr.steps.some((n) => n.length) && !auto) { showToast("T" + (t + 1) + (tr.mode === MODE_ARP ? " KNOBS RESET" : " EMPTY")); return; }
+    const before = auto ? clonePattern(tr) : null;
+    if (!auto) history.checkpoint(t, gid, tr);
     for (let i = 0; i < STEPS; i++) {
         tr.steps[i] = [];
         resetStepValues(tr, i);
+    }
+    if (auto) {                                          /* one undo: the notes and the automation back */
+        tr.mlocks = {}; sendMoonoLocks(t); markDirty();
+        const after = clonePattern(tr);
+        history.custom(() => restoreWhole(t, before), () => restoreWhole(t, after));
     }
     resendAll(t);
     showToast("T" + (t + 1) + (tr.mode === MODE_ARP ? " CLEARED, KNOBS RESET" : " CLEARED"));
@@ -1396,11 +1806,19 @@ function clearTrack(t) {
 /* Delete + step: wipe it completely, notes and every step value. */
 function clearStep(i) {
     const tr = tracks[sel];
-    if (!tr.steps[i].length) return;
-    history.checkpoint(sel, gid, tr);
+    const auto = !!tr.mlocks && Object.values(tr.mlocks).some((l) => l.slice(i * MOONO_SUB, i * MOONO_SUB + MOONO_SUB).some((x) => x !== null));   /* its Moono values too */
+    if (!tr.steps[i].length && !auto) return;
+    const before = auto ? clonePattern(tr) : null;
+    if (!auto) history.checkpoint(sel, gid, tr);
     tr.steps[i] = [];
     resetStepValues(tr, i);
     lockIfGenerated(sel, i);                             /* cleared by hand: stays empty */
+    if (auto) {
+        for (const [k, l] of Object.entries(tr.mlocks)) { l.fill(null, i * MOONO_SUB, i * MOONO_SUB + MOONO_SUB); if (!l.some((v) => v !== null)) delete tr.mlocks[k]; }
+        sendMoonoLocks(sel); markDirty();
+        const t = sel, after = clonePattern(tr);
+        history.custom(() => restoreWhole(t, before), () => restoreWhole(t, after));
+    }
     sendStep(sel, i);
     showToast("STEP " + (i + 1) + " CLEARED");
 }
@@ -1510,20 +1928,32 @@ function updatePads() {
         padMap = Array.from({ length: 32 }, (_, i) => { const pl = padLane(i); return laneOut(tr, pl ? pl.lane : tr.drum.sel); });   /* USB: each drum's own note */
         padChords = [];
         for (let first = 0; first < 32; first += 8) dsp("pmap", [first, ...padMap.slice(first, first + 8)]);
+        sentChords = [];
         dsp("pstr", [0]);
     } else if (tr.mode === MODE_CHORDS) {
-        /* Chords: rows are octaves, columns scale degrees; each pad plays the
-         * diatonic chord on its degree. */
+        /* Chords: the bottom three rows are octaves, columns scale degrees;
+         * each pad plays the chord on its degree, with the chord types held
+         * on the top row, voiced from the last chord played (VOIC LEAD). */
         padMap = padNotes(LAYOUT_OCTAVES, root, scale, tr.octave);
-        padChords = padMap.map((r) => (r < 0 ? null : buildChord(r, root, scale, tr.chordSize, tr.chordInv, tr.chordSpread)));
-        padChords.forEach((c, i) => dsp("pchd", [i, ...(c || [])]));
+        const cp = tr.cperf, colours = chordColours();
+        const voiced = padMap.map((r, i) => (r < 0 || i >= COLOUR_PAD0 ? null : padVoicing(r, root, scale, {
+            inv: cp.lead ? VOICE_LEAD : 0, bass: cp.bass, spread: cp.spread, colours, prev: chordPrev[sel], anchor: padMap[i & ~7] })));
+        padUpper = voiced.map((v) => v && v.base);
+        padChords = voiced.map((v) => v && v.notes);
+        padChords.forEach((c, i) => {
+            const key = sel + ":" + (c || []).join(",");
+            if (sentChords[i] !== key) { sentChords[i] = key; dsp("pchd", [i, ...(c || [])]); }
+        });
         dsp("pstr", [tr.strum]);
     } else {
         padMap = padNotes(tr.layout, root, scale, tr.octave);
         padChords = [];
         for (let first = 0; first < 32; first += 8) dsp("pmap", [first, ...padMap.slice(first, first + 8)]);
+        sentChords = [];
         dsp("pstr", [0]);
     }
+    const h = tr.mode === MODE_CHORDS && tr.cperf.hold ? 1 : 0;   /* Chords' HOLD (off anywhere else) */
+    if (h !== sentHold) { sentHold = h; dsp("phold", [h]); }
     paintLeds();
     needsDraw = true;
 }
@@ -1578,7 +2008,7 @@ function onModeButton(i) {
         togglePerformance(false);
         if (modeButtonOf(tr.mode) === i || !shift) return;   /* just back; changing mode needs Shift */
     }
-    if (tr.mode === MODE_DRUM) { showToast(tr.output === 1 ? "DRUM KIT: TRACK SETTINGS > DEVICE" : "DRUM TRACK: TRACK SETTINGS > TYPE", 1500); return; }   /* a drum track plays drums only */
+    if (tr.mode === MODE_DRUM) { showToast(tr.output === 1 ? "DRUM KIT: TRACK SETTINGS > TYPE" : "DRUM TRACK: TRACK SETTINGS > TYPE", 1500); return; }   /* a drum track plays drums only */
     if (i === 2 && tr.mode === MODE_EUCLID && !shift) { toggleVoice(); return; }   /* Euclid's own button, a tap: voice A <-> B (Shift + it: on to Gen) */
     if (i === 1 && tr.mode === MODE_ARP && !shift) i = -1;   /* Arp's own button, a tap: latch (not a mode change) */
     /* Changing mode takes Shift + the button (user, 2026-11-28: stray taps
@@ -1828,6 +2258,51 @@ function laneTitle(tr, k) {
  * each on its own pitch's pad; KIT: each pitch a drum). DRUM <-> KIT keeps
  * the hits, lays the unused pads out again. Nothing is lost: the notes wait,
  * and MEL brings them back (the kit waits in turn). */
+/* Output + channel (Track settings' Output). */
+function setTrackOutput(o, ch) {
+    const tr = tracks[sel];
+    if (o === OUT_MOONO && tr.output !== OUT_MOONO && tracks.filter((x) => x.output === OUT_MOONO).length >= MOONO_MAX) {
+        showToast("MOONO: " + MOONO_MAX + " TRACKS AT MOST", 1500); return;   /* each is a whole synth (CPU) */
+    }
+    if (o !== tr.output) {
+        /* MOONO: the built-in synth; its CC knobs and the LFO's CC are its controls, by name.
+         * Otherwise a device that doesn't live on the new output goes back to GENERIC (Move's own) */
+        const was = tr.output;
+        if (o === OUT_MOONO) { tr.device = "moono"; tr.mdev = 0; }
+        else {
+            const d = DEVICES.find((x) => x.id === tr.device);
+            if (was === OUT_MOONO || !d || d.on !== (o === 1 ? "move" : "usb")) tr.device = "generic";
+            tr.mdev = o === 1 && tr.device !== "generic" ? 1 : 0;
+        }
+        tr.cc = deviceSlots(tr.device); if (anyMotion(tr)) sendMotionCc(sel);
+        if (was === OUT_MOONO) { readMoonoSound(sel); if (moonoLayer) stopMoonoLayer(); }   /* its sound kept for coming back */
+        tr.output = o; dsp("rout", [sel, OUTPUTS[o].bits]);
+        giveMoonoSound(sel);
+        if (tr.mode === MODE_DRUM) {                 /* a drum track stays one: a Move kit's pads 36 up, USB its drums' notes (a Move kit comes back a KIT) */
+            if (o !== 1 && tr.dtype !== TYPE_DRUM) tr.dtype = o === OUT_MOONO ? TYPE_DRUM : TYPE_KIT;   /* MOONO: no KIT */
+            sendDrum(sel); sendHum(sel); updatePads();
+        }
+    }
+    if (ch >= 0 && ch !== tr.midiCh) { tr.midiCh = ch; dsp("och", [sel, ch]); }
+    if (o === 0) tr.usbCh = ch;
+    markDirty(); paintLeds();
+}
+/* Type (Track settings): MEL / DRUM / KIT, on any output. */
+function setTrackType(v) {
+    const tr = tracks[sel];
+    if (tr.output !== 1) { setUsbType(v); markDirty(); return; }    /* USB / MOONO: DRUM (one sound) / KIT = Drum mode */
+    if (v === TYPE_KIT) {                                /* MOVE: KIT = Move's drum rack (Drum mode); Move's own knobs */
+        if (tr.mdev) { tr.mdev = 0; tr.device = "generic"; tr.cc = deviceSlots(tr.device); }
+        if (tr.mode !== MODE_DRUM) setMode(MODE_DRUM);
+    } else {
+        if (tr.mode === MODE_DRUM) setMode(tr.b1);
+        tr.dtype = v;
+        if (v && tr.follow) { tr.follow = 0; sendFollow(sel); }   /* a drum doesn't follow */
+        if (v && kbLock[sel]) setKbLock(sel, 0);    /* nor transpose */
+        sendHum(sel); sendLive(sel);
+    }
+    markDirty(); paintLeds();
+}
 function setUsbType(v) {
     const tr = tracks[sel], now = tr.mode !== MODE_DRUM ? 0 : tr.dtype === TYPE_KIT ? 2 : 1;
     if (v === now) return;
@@ -2290,67 +2765,34 @@ const MENU_PAGES = {
         id: "track", title: "TRACK",
         items: [
             /* Type / Output / channel / Device / Link / Direction / Arp (user 2026-12-04); FOLLOW is Performance's */
+            /* Output (with the channel) / Type / Device, the same three on every output (user 2026-12-12) */
             {
-                /* Track Type (user 2026-12-02): MEL moves with the key / scale; DRUM never does,
-                 * and gets HUM + ROLE on Performance (no FOLLOW, no keyboard). Drum mode: always DRUM */
-                label: "Type", get options() { return tracks[sel].output !== 1 ? ["MEL", "DRUM", "KIT"] : ["MEL", "DRUM"]; },
-                visible: () => tracks[sel].output !== 1 || tracks[sel].mode !== MODE_DRUM,   /* a Move kit: Device */
-                get: () => (tracks[sel].output !== 1 ? (tracks[sel].mode === MODE_DRUM ? (tracks[sel].dtype === TYPE_KIT ? 2 : 1) : 0) : Math.min(1, tracks[sel].dtype)),
+                label: "Output", options: OUT_CHOICES.map((x) => x.label),
+                get: () => outChoice(tracks[sel]),
+                set: (v) => setTrackOutput(OUT_CHOICES[v].out, OUT_CHOICES[v].ch),
+            },
+            {
+                label: "Type", get options() { return tracks[sel].output === OUT_MOONO ? ["MEL", "DRUM"] : ["MEL", "DRUM", "KIT"]; },
+                get: () => trackType(tracks[sel]),
+                set: (v) => setTrackType(v),
+            },
+            {
+                /* the gear at the other end, so the CC knobs and the LFO's CC show its names (and a
+                 * KIT on a drum machine gets its pads' notes). MOONO: itself; a Move kit: Move's own */
+                label: "Device",
+                get options() { const tr = tracks[sel]; return deviceChoices(tr).map((d) => (d.id === "generic" && tr.output === 1 ? "MOVE" : d.name)); },
+                visible: () => tracks[sel].output !== OUT_MOONO && !(tracks[sel].output === 1 && tracks[sel].mode === MODE_DRUM),
+                get: () => {
+                    const tr = tracks[sel], id = tr.output === 1 && !tr.mdev ? "generic" : tr.device;
+                    return Math.max(0, deviceChoices(tr).findIndex((d) => d.id === id));
+                },
                 set: (v) => {
-                    const tr = tracks[sel];
-                    if (tr.output !== 1) { setUsbType(v); return; }   /* USB: DRUM (one sound) / KIT = the 16-pad drum layout */
-                    tr.dtype = v;
-                    if (v && tr.follow) { tr.follow = 0; sendFollow(sel); }   /* a drum doesn't follow */
-                    if (v && kbLock[sel]) setKbLock(sel, 0);    /* nor transpose */
-                    sendHum(sel); sendLive(sel);
+                    const tr = tracks[sel], d = deviceChoices(tr)[v];
+                    if (!d) return;
+                    if (tr.output === 1) tr.mdev = d.id === "generic" ? 0 : 1;   /* MOVE: Move's own, or a device in its slot */
+                    tr.device = d.id; tr.cc = deviceSlots(tr.device); if (anyMotion(tr)) sendMotionCc(sel);
+                    if (tr.mode === MODE_DRUM && !oneSound(tr) && d.drums.length) { applyDrumMap(tr, d.drums); sendDrum(sel); updatePads(); }   /* a KIT on a drum machine: its pads' notes */
                     markDirty(); paintLeds();
-                },
-            },
-            {
-                label: "Output", options: OUTPUTS.map((x) => x.label),
-                get: () => tracks[sel].output,
-                set: (v) => {
-                    const tr = tracks[sel];
-                    /* MOVE: only Move's tracks 1-4 (channels 1-4); back to USB: the channel it had */
-                    const ch = v === 1 ? (tr.midiCh > 3 ? 3 : tr.midiCh) : (Number.isInteger(tr.usbCh) ? tr.usbCh : tr.midiCh);
-                    if (v === 1 && tr.output !== 1) tr.usbCh = tr.midiCh;
-                    tr.output = v; dsp("rout", [sel, OUTPUTS[v].bits]);
-                    if (ch !== tr.midiCh) { tr.midiCh = ch; dsp("och", [sel, ch]); }
-                    if (tr.mode === MODE_DRUM) {                 /* a drum track stays one: a Move kit's pads 36 up, USB its drums' notes (a Move kit comes back a KIT) */
-                        if (v !== 1 && tr.dtype !== TYPE_DRUM) tr.dtype = TYPE_KIT;
-                        sendDrum(sel); sendHum(sel); updatePads();
-                    }
-                    paintLeds();
-                },
-            },
-            {
-                /* MOVE: which of Move's tracks 1-4 (channels 1-4, Move's default) */
-                get label() { return tracks[sel].output === 1 ? "Move track" : "MIDI channel"; },
-                min: 1, get max() { return tracks[sel].output === 1 ? 4 : 16; },
-                format: (v) => (tracks[sel].output === 1 ? "MOVE T" + v : String(v)),
-                get: () => tracks[sel].midiCh + 1,
-                set: (v) => { tracks[sel].midiCh = v - 1; dsp("och", [sel, v - 1]); },
-            },
-            {
-                label: "Device", get options() { return DEVICES.map((d) => d.name); },   /* CC knob names and favourites: GENERIC + devices.json's */
-                visible: () => tracks[sel].output !== 1,              /* MOVE: Move's own knobs, no device */
-                get: () => Math.max(0, DEVICES.findIndex((d) => d.id === tracks[sel].device)),
-                set: (v) => {
-                    const tr = tracks[sel];
-                    tr.device = DEVICES[v].id; tr.cc = deviceSlots(tr.device); if (anyMotion(tr)) sendMotionCc(sel);
-                    if (tr.mode === MODE_DRUM && !oneSound(tr) && DEVICES[v].drums.length) { applyDrumMap(tr, DEVICES[v].drums); sendDrum(sel); updatePads(); markDirty(); }   /* a KIT on a drum machine: its pads' notes */
-                    paintLeds();
-                },
-            },
-            {
-                /* MOVE: what the Move track is: melodic (MEL) or a drum kit (DRM = Drum mode) */
-                label: "Device", options: ["MOVE MEL", "MOVE DRM"],
-                visible: () => tracks[sel].output === 1,
-                get: () => (tracks[sel].mode === MODE_DRUM ? 1 : 0),
-                set: (v) => {
-                    const tr = tracks[sel];
-                    if (v === 1 && tr.mode !== MODE_DRUM) setMode(MODE_DRUM);
-                    else if (v === 0 && tr.mode === MODE_DRUM) setMode(tr.b1);
                 },
             },
             {
@@ -2618,6 +3060,15 @@ function paintLeds() {
                 : null;
         for (let i = 0; i < 32; i++) {
             const note = padMap[i];
+            if (chords && i === LEAD_PAD) {   /* LEAD on: pulsing white (so it can't be forgotten); off: dark */
+                leds.pad(i, !tracks[sel].cperf.lead ? C_OFF : leadPulseOn() ? C_WHITE : C_DARKGREY);
+                continue;
+            }
+            if (chords && i >= COLOUR_PAD0) {   /* the chord types: their hue, dim; full while held */
+                const hue = COLOUR_HUES[COLOURS[i - COLOUR_PAD0]];
+                leds.pad(i, colourHeld.has(COLOURS[i - COLOUR_PAD0]) ? hue : 63 + 2 * hue);
+                continue;
+            }
             if (chords) {
                 const c = padChords[i];
                 leds.pad(i, !c ? C_OFF
@@ -2685,20 +3136,21 @@ function paintLeds() {
     /* Knob rings: lit = does something; track colour (1-4), mode colour
      * (5-8), white while a step is held; brightness follows the value. */
     const kctx = knobCtx();
-    for (let k = 0; k < 8; k++) {
-        const hue = ccAll && !kctx.step ? C_CCALL                          /* CC mode: green, any view */
+    if (moonoLayer) { const want = moonoKnobColors(moonoLayer.ctl); for (let k = 0; k < 8; k++) leds.button(CC_KNOB1 + k, want[k]); }
+    for (let k = 0; k < 8 && !moonoLayer; k++) {
+        const hue = ccMode() && !kctx.step ? C_CCALL                          /* CC mode: green, any view */
             : kctx.perf && !kctx.step ? ( k < 4 ? (isDrum(tracks[sel]) ? trackColor(sel) : C_FOLLOW) : k < 6 ? trackColor(sel) : C_LFO)   /* Performance: FOLLOW teal, EVOL / SPICE the track's, LFO its colour; CC mode green */
             : tracks[sel].mode === MODE_EUCLID ? voiceColor()        /* Euclid: the voice's colour */
             : tracks[sel].mode === MODE_GEN ? GEN_COLOR                         /* Gen: green */
             : tracks[sel].mode === MODE_POLY ? (k < 4 ? trackColor(sel) : MODE_KNOB_HUE[MODE_POLY])
             : kctx.step ? KNOB_WHITE : k < 4 ? trackColor(sel) : MODE_KNOB_HUE[tracks[sel].mode] || 0;
-        if (kctx.perf && !kctx.step && !ccAll && k < 4 && !(tracks[sel].follow && chordSrc >= 0 && canFollow(sel)) && !isDrum(tracks[sel])) { leds.button(CC_KNOB1 + k, C_DARKGREY); continue; }   /* FOLLOW off: its knobs dim */
-        if (kctx.perf && !kctx.step && !ccAll && !shift && k >= 6 && !tracks[sel].lfo.on) { leds.button(CC_KNOB1 + k, C_DARKGREY); continue; }   /* LFO off: its knobs dim (Shift: polarity / sync still lit) */
+        if (kctx.perf && !kctx.step && !ccMode() && k < 4 && !(tracks[sel].follow && chordSrc >= 0 && canFollow(sel)) && !isDrum(tracks[sel])) { leds.button(CC_KNOB1 + k, C_DARKGREY); continue; }   /* FOLLOW off: its knobs dim */
+        if (kctx.perf && !kctx.step && !ccMode() && !shift && k >= 6 && !tracks[sel].lfo.on) { leds.button(CC_KNOB1 + k, C_DARKGREY); continue; }   /* LFO off: its knobs dim (Shift: polarity / sync still lit) */
         leds.button(CC_KNOB1 + k, knobLedColor(describeKnob(k, kctx), hue));
     }
     leds.button(CC_LOOP, loopMode ? (Math.floor(Date.now() / 300) % 2 ? W_BRIGHT : W_OFF) : W_MED);   /* Loop mode: blinking */
-    leds.button(CC_SAMPLE, moveLayer ? (Math.floor(Date.now() / 250) % 2 ? C_WHITE : C_DARKGREY)   /* Move's knobs: blinks */
-        : ccAll ? C_CCALL : tracks[sel].output === 1 ? C_LIGHTGREY : C_DARKGREY);   /* RGB LED: palette colours; green: the CC knobs on */
+    leds.button(CC_SAMPLE, moveLayer || moonoLayer ? (Math.floor(Date.now() / 250) % 2 ? C_WHITE : C_DARKGREY)   /* Move's / Moono's knobs: blinks */
+        : ccMode() ? C_CCALL : tracks[sel].output === 1 || tracks[sel].output === OUT_MOONO ? C_LIGHTGREY : C_DARKGREY);   /* RGB LED: palette colours; green: the CC knobs on */
     leds.button(CC_COPY, clip ? W_BRIGHT : copyHeld ? W_BRIGHT : W_MED);
     leds.button(CC_UNDO, (shift ? history.canRedo : history.canUndo) ? W_MED : W_OFF);
     /* Play: green while the transport (seque's or Move's) runs. */
@@ -2743,9 +3195,9 @@ function heldStepInfo() {
 function knobCtx() {
     const tr = tracks[sel];
     return {
-        step: heldStepInfo(), velocity, length, shift, trans: tr.trans, speed: tr.speed,
+        step: heldStepInfo(), velocity, length, shift, trans: tr.trans, speed: tr.speed, motion: tr.motion,
         stepMs: 60000 / ((((status && status.bpm) || bpm10) / 10) || 120) * SPEEDS[tr.speed].pps / 24,
-        mode: tr.mode, chord: { size: tr.chordSize, inv: tr.chordInv, spread: tr.chordSpread, strum: tr.strum },
+        mode: tr.mode, chord: { ...tr.cperf, strum: tr.strum },
         poly: tr.poly, polyHeld, polyNotes: [0, 1].map((s) => [0, 1, 2, 3].map((k) => polyNote(tr, s, k))),
         arpLatched: !!tr.latch, arpShift: arpShift[sel],
         tuneMoved, scaleSize: SCALES[scale].steps.length, atuneNotes: (tr.steps.find((n) => n.length) || []),
@@ -2754,7 +3206,7 @@ function knobCtx() {
         moveTrack: moveTrackOf(tr), moveVolDb: moveVolumeDb(moveTrackOf(tr)), harm: tr.harm, follow: tr.follow, fmode: tr.fmode, frange: tr.frange, fphrase: tr.fphrase, chordSrc, canFollow: canFollow(sel), sel, session: view === "session" && !sessionPerf(),
         euc: tr.euc, eucVoice, loopLen: tr.length, gen: tr.gen, genBase: tr.genBase, arp: tr.arp,
         entry: !!entry && view === "note", entryAdv,
-        allHeld: allHeld && view === "note", perf: perfView(), perfMove: tr.output === 1, notesSeq: tr.mode === MODE_NOTES || tr.mode === MODE_CHORDS, spiceOk: spiceOk(tr), evolOk: evolOk(tr), cc: tr.cc, ccAll, device: tr.device, hum: tr.hum, roleOn: tr.roleOn, gEvol, gShiz, gHum, gStut, gStutOn, gStutDrums, stutter: STUTTER_RATES[gStut].label, drumType: drumType(tr), trole: tr.trole, mutAmt: tr.mutAmt, mutMax: MUT_MAX, spice: tr.spice, lfo: tr.lfo,
+        allHeld: allHeld && view === "note", perf: perfView(), perfMove: moveOwn(tr), notesSeq: tr.mode === MODE_NOTES || tr.mode === MODE_CHORDS, spiceOk: spiceOk(tr), evolOk: evolOk(tr), cc: tr.cc, ccAll: ccMode(), ccOff: tr.output === OUT_MOONO, device: tr.device, hum: tr.hum, roleOn: tr.roleOn, gEvol, gShiz, gHum, gStut, gStutOn, gStutDrums, stutter: STUTTER_RATES[gStut].label, drumType: drumType(tr), trole: tr.trole, mutAmt: tr.mutAmt, mutMax: MUT_MAX, spice: tr.spice, lfo: tr.lfo,
     };
 }
 
@@ -2766,7 +3218,7 @@ function roleOf(i) {
     }
     const h = view === "note" ? hold.held : -1;
     const held = allSteps() || (h >= 0 && tracks[sel].steps[h].length > 0);
-    return knobRole(i, { held, mode: tracks[sel].mode, perf: perfView(), entry: !!entry && view === "note", perfMove: tracks[sel].output === 1, shift, ccAll, eucHit: !!eucHitInfo(), drumPad: heldDrumPad() >= 0, session: view === "session" && !sessionPerf(), drumType: drumType(tracks[sel]) });
+    return knobRole(i, { held, mode: tracks[sel].mode, perf: perfView(), entry: !!entry && view === "note", perfMove: moveOwn(tracks[sel]), shift, ccAll: ccMode(), eucHit: !!eucHitInfo(), drumPad: heldDrumPad() >= 0, session: view === "session" && !sessionPerf(), drumType: drumType(tracks[sel]), ccOff: tracks[sel].output === OUT_MOONO });
 }
 
 function knobShown() {
@@ -2850,6 +3302,7 @@ const speaker = createSpeaker((text) => announce(text));
 let speechOn = false, speechCheckAt = 0;
 function whereSpoken() {
     if (moveLayer) return "MOVE'S KNOBS";
+    if (moonoLayer) return "MOONO";
     const tr = tracks[sel];
     const parts = view === "session" ? ["SESSION", "T" + (sel + 1)]
         : ["T" + (sel + 1), performanceOn ? "PERFORMANCE" : MODE_NAMES[tr.mode]];
@@ -2901,12 +3354,38 @@ function drawMenu() {
     lastDraw = Date.now();
 }
 
+/* A short message over the middle band: what just happened (seque's screen and Moono's). */
+function drawToast() {
+    if (toast && Date.now() < toastUntil) {
+        /* too wide for one line: split at the space nearest the middle */
+        let lines = [toast];
+        if (text_width(toast) > 118) {
+            const sp = [...toast].map((c, k) => (c === " " ? k : -1)).filter((k) => k > 0);
+            const mid = sp.length ? sp.reduce((a, b) => (Math.abs(b - toast.length / 2) < Math.abs(a - toast.length / 2) ? b : a)) : -1;
+            if (mid > 0) lines = [toast.slice(0, mid), toast.slice(mid + 1)];
+        }
+        lines = lines.map((l) => fitText(l, 118));
+        const w = Math.max(...lines.map((l) => text_width(l))) + 10, h = lines.length * 10 + 5;
+        const x0 = Math.floor((128 - w) / 2), y0 = lines.length > 1 ? 14 : 18;
+        fill_rect(x0, y0, w, h, 1);
+        lines.forEach((l, k) => print(x0 + 5 + Math.floor((w - 10 - text_width(l)) / 2), y0 + 4 + k * 10, l, 0));
+    }
+}
+
 function draw() {
+    if (moonoLayer && !menu.open) {                      /* Moono's own screen (a menu opened over it: seque's) */
+        try { drawMoono(MOONO_G, moonoLayer.ctl); useFont(FONT_DEFAULT); drawToast(); }
+        catch (e) { console.log("moono screen: " + (e && e.stack || e)); moonoLayer = null; showToast("MOONO SCREEN FAILED", 1500); }   /* never takes seque down */
+        useFont(FONT_DEFAULT);
+        if (!moonoLayer) { needsDraw = true; paintLeds(); return; }
+        needsDraw = false; lastDraw = moonoLayer.drawnAt = Date.now();
+        return;
+    }
     if (moveLayer) { needsDraw = false; lastDraw = Date.now(); return; }   /* Move draws the screen */
     clear_screen();
     if (Date.now() < layerFlashUntil) {                  /* Performance: which CC layer, big */
         useFont(FONT_BIG);
-        const w = ccAll ? (tracks[sel].output === 1 ? "MOVE VOL" : "CC KNOBS") : view === "session" ? "SESSION" : perfView() ? "PERFORM" : MODE_NAMES[tracks[sel].mode];
+        const w = ccAll ? (moveOwn(tracks[sel]) ? "MOVE VOL" : "CC KNOBS") : view === "session" ? "SESSION" : perfView() ? "PERFORM" : MODE_NAMES[tracks[sel].mode];
         print(Math.floor((128 - text_width(w)) / 2), 22, w, 1);
         useFont(FONT_DEFAULT);
         needsDraw = false; lastDraw = Date.now();
@@ -2927,7 +3406,7 @@ function draw() {
     const knob = knobShown();
     /* MUT / SPICE where they don't work: the warning over the main screen, not their knob */
     const warned = warning && Date.now() < warningUntil && touched >= 0 && ["mut", "spice"].includes(roleOf(touched));
-    if (ccPick && touched === ccPick.knob && performanceOn) {   /* choosing a CC knob's parameter */
+    if (ccPick && touched === ccPick.knob) {              /* choosing a CC knob's parameter (Performance or CC mode) */
         const list = deviceOf(tracks[sel].device).params;
         drawParamList("K" + (ccPick.knob + 1), list, Math.max(0, list.findIndex((x) => x.cc === ccPick.cc && x.ch === ccPick.ch)));
         needsDraw = false; lastDraw = Date.now(); return;
@@ -3020,7 +3499,7 @@ function draw() {
         if (performanceOn && !held) {
             /* Performance: the CC layer, the mode underneath, MUT / SPICE / mod wheel */
             const mt = moveTrackOf(tr);
-            print(0, 13, tr.output === 1 ? (mt >= 0 ? "MOVE T" + (mt + 1) : "MOVE CH " + (tr.midiCh + 1)) : (ccAll ? "CC " : "") + deviceOf(tr.device).name, 1);
+            print(0, 13, tr.output === 1 ? (mt >= 0 ? "MOVE T" + (mt + 1) : "MOVE CH " + (tr.midiCh + 1)) + (tr.mdev ? " " + deviceOf(tr.device).name : "") : (ccMode() ? "CC " : "") + deviceOf(tr.device).name, 1);
             const right = MODE_SHORT[tr.mode] + " " + padsRoot(tr);
             print(128 - text_width(right), 13, right, 1);
             const line = "EVL " + tr.mutAmt + "  SHZ " + tr.spice + "  MOD " + tr.modWheel;
@@ -3111,21 +3590,7 @@ function draw() {
         }
         }
     }
-    /* A short message over the middle band: what just happened. */
-    if (toast && Date.now() < toastUntil) {
-        /* too wide for one line: split at the space nearest the middle */
-        let lines = [toast];
-        if (text_width(toast) > 118) {
-            const sp = [...toast].map((c, k) => (c === " " ? k : -1)).filter((k) => k > 0);
-            const mid = sp.length ? sp.reduce((a, b) => (Math.abs(b - toast.length / 2) < Math.abs(a - toast.length / 2) ? b : a)) : -1;
-            if (mid > 0) lines = [toast.slice(0, mid), toast.slice(mid + 1)];
-        }
-        lines = lines.map((l) => fitText(l, 118));
-        const w = Math.max(...lines.map((l) => text_width(l))) + 10, h = lines.length * 10 + 5;
-        const x0 = Math.floor((128 - w) / 2), y0 = lines.length > 1 ? 14 : 18;
-        fill_rect(x0, y0, w, h, 1);
-        lines.forEach((l, k) => print(x0 + 5 + Math.floor((w - 10 - text_width(l)) / 2), y0 + 4 + k * 10, l, 0));
-    }
+    drawToast();
     /* Fill held (Performance): big, until it's let go */
     if (fillOn) {
         fill_rect(16, 13, 96, 25, 1);
@@ -3150,12 +3615,20 @@ function draw() {
     const ctx = knobCtx();
     /* Holding a step for a while: the knobs show its values, not their names. */
     const showValues = ctx.step && hold.held >= 0 && Date.now() - hold.pressAt >= VALUES_AFTER_MS;
+    /* a knob with a Shift layer: a dot, top right; Shift held: every knob shows that layer, ----
+     * where it has none (as on Moono's screen, user 2026-12-12) */
+    const plainCtx = { ...ctx, shift: false }, shiftCtx = { ...ctx, shift: true };
     for (let k = 0; k < 8; k++) {
         const d = describeKnob(k, ctx);
-        const label = fitText(showValues ? knobValueLabel(d) : knobLabel(d), 30);
+        const r0 = knobRoleOf(k, plainCtx), r1 = knobRoleOf(k, shiftCtx);
+        const same = r0 && SHIFT_SAME_ROLE[r0];          /* the same knob, Shift its other way (octaves, accents) */
+        const layered = !!r0 && (!!same || (r1 !== r0 && !!r1));
+        let label = fitText(showValues ? knobValueLabel(d) : knobLabel(d), 30);
+        if (shift && !showValues && r0) label = layered ? (same || label) : "----";
         if (!label) continue;
-        const cx = (k % 4) * 32 + 16;
-        print(cx - Math.floor(text_width(label) / 2), k < 4 ? 44 : 55, label, 1);
+        const cx = (k % 4) * 32 + 16, y = k < 4 ? 44 : 55, w = text_width(label);
+        print(cx - Math.floor(w / 2), y, label, 1);
+        if (layered && !shift && !showValues) fill_rect(cx - Math.floor(w / 2) + w + 1, y, 2, 2, 1);
     }
 
     needsDraw = false;
@@ -3164,6 +3637,8 @@ function draw() {
 
 /* ---- input ---- */
 
+/* knobs whose Shift turn is another way of the same job (onKnob): their Shift label */
+const SHIFT_SAME_ROLE = { trans: "OCT", tune: "OCT", atune: "OCT", etune: "OCT", gtune: "OCT", ptune: "OCT", frng: "OCT", harm: "OCT", dacnt: "AROT" };
 function onKnob(i, delta) {
     if (delta === 0) return;
     overlayKnob = i; overlayUntil = Date.now() + OVERLAY_LINGER_MS; needsDraw = true;
@@ -3179,6 +3654,14 @@ function onKnob(i, delta) {
         const p = tracks[sel].poly;
         for (let s = 0; s < 2; s++) for (let k = 0; k < 4; k++) p.svel[s][k] = clamp(polyStepVel(p, s, k) + delta, 1, 127);
         sendPoly(sel); markDirty(); needsDraw = true;
+        return;
+    }
+    if (view === "note" && hold.held >= 0 && roleOf(i) === "ccstep") {   /* CC mode, steps held: their CC values */
+        const tr = tracks[sel], slot = tr.cc[i];
+        for (const h of heldSteps()) {
+            const was = motionAt(tr, "cc" + i, h);
+            ccRecWrite(sel, i, h, clamp((was === null ? slot.val : was) + delta, slot.min, slot.max));
+        }
         return;
     }
     if (allSteps()) { editAllSteps(i, delta); return; }
@@ -3252,7 +3735,8 @@ function onKnob(i, delta) {
         const v = clamp(slot.val + delta, slot.min, slot.max);
         if (v !== slot.val) {
             slot.val = v; sendCcSlot(sel, slot);
-            if (hasMotion(tr, "cc" + i)) sendMotionCc(sel, i);   /* its own value, between the recorded ones */
+            if (ccRecording()) ccRecWrite(sel, i, playheadStep(sel), v);   /* recording: into the step it's on (Move) */
+            else if (hasMotion(tr, "cc" + i)) sendMotionCc(sel, i);   /* its own value, between the recorded ones */
             if (tr.lfo.on && LFO_DESTS[tr.lfo.dest] === "CC" && lfoCcBase(sel) !== undefined) sendLfo(sel);   /* the LFO moves from here now */
         }
         break;
@@ -3434,19 +3918,19 @@ function onKnob(i, delta) {
         paintLeds();
         break;
     }
-    case "size": {
-        const z = clamp(tr.chordSize + delta, 0, CHORD_SIZES.length - 1);
-        if (z !== tr.chordSize) { tr.chordSize = z; tr.chordInv = Math.min(tr.chordInv, 2 + z); updatePads(); }
+    case "spread": {                                     /* CLOSE / OPEN / WIDE */
+        const v = clamp(tr.cperf.spread + delta, 0, SPREADS.length - 1);
+        if (v !== tr.cperf.spread) { tr.cperf.spread = v; markDirty(); updatePads(); }
         break;
     }
-    case "inv": {
-        const v = clamp(tr.chordInv + delta, 0, 2 + tr.chordSize);
-        if (v !== tr.chordInv) { tr.chordInv = v; updatePads(); }
+    case "hold": {                                       /* HOLD: a chord sounds until the next */
+        const h = delta > 0;
+        if (h !== tr.cperf.hold) { tr.cperf.hold = h; markDirty(); updatePads(); }
         break;
     }
-    case "spread": {
-        const v = clamp(tr.chordSpread + delta, 0, SPREADS.length - 1);
-        if (v !== tr.chordSpread) { tr.chordSpread = v; updatePads(); }
+    case "bass": {
+        const v = clamp(tr.cperf.bass + delta, 0, BASSES.length - 1);
+        if (v !== tr.cperf.bass) { tr.cperf.bass = v; markDirty(); updatePads(); }
         break;
     }
     case "strum": {
@@ -3525,6 +4009,18 @@ function resetKnob(i) {
         tr.gen[key] = GEN_LINE_DEFAULTS[key];
         sendGen(sel);
     }
+    else if (role === "ccstep") {                     /* CC mode, Delete + touch with steps held: their values for it gone */
+        const lane = tr.motion && tr.motion["cc" + i];
+        if (lane) {
+            const before = clonePattern(tr.motion);
+            for (const h of heldSteps()) lane[h] = null;
+            if (!lane.some((v) => v !== null)) delete tr.motion["cc" + i];
+            const after = clonePattern(tr.motion), t = sel;
+            const put = (m) => { tracks[t].motion = clonePattern(m); sendMotionCc(t); sendMotion(t); markDirty(); needsDraw = true; };
+            put(after);
+            history.custom(() => put(before), () => put(after));
+        }
+    }
     else if (role === "cc") {                         /* Delete + touch a CC knob: back to its device default (parameter and value) */
         tr.cc[i] = deviceSlots(tr.device)[i]; sendCcSlot(sel, tr.cc[i]); sendLfo(sel); if (anyMotion(tr)) sendMotionCc(sel); markDirty();
         showToast("K" + (i + 1) + ": " + paramOf(tr.device, tr.cc[i].num, tr.cc[i].ch).name);
@@ -3568,10 +4064,10 @@ function resetKnob(i) {
         page = Math.min(page, viewMaxPage(tr));
         sendDrumLane(sel, tr.drum.sel); markDirty();
     }
-    else if (role === "size") { tr.chordSize = 0; tr.chordInv = Math.min(tr.chordInv, 2); updatePads(); }
-    else if (role === "inv") { tr.chordInv = 0; updatePads(); }
-    else if (role === "spread") { tr.chordSpread = 0; updatePads(); }
-    else if (role === "strum") { tr.strum = 0; dsp("pstr", [0]); }
+    else if (role === "hold") { tr.cperf.hold = false; markDirty(); updatePads(); }
+    else if (role === "spread") { tr.cperf.spread = 0; markDirty(); updatePads(); }
+    else if (role === "bass") { tr.cperf.bass = 0; markDirty(); updatePads(); }
+    else if (role === "strum") { tr.strum = 0; dsp("pstr", [0]); markDirty(); }
     else if (role === "atune") { arpShift[sel] = 0; dsp("ash", [sel, 0]); showToast("TUNE 0"); }   /* Arp: back as played */
     else return;
     overlayKnob = i; overlayUntil = Date.now() + OVERLAY_LINGER_MS;
@@ -4151,7 +4647,14 @@ function bakeLive(t) {
  * 2026-11-27). One undo brings back the whole track as it was (that mode,
  * its sequence and settings, the Notes before, MUT / SPICE). */
 function captureToNotes() {
-    const tr = tracks[sel], m = tr.mode, pps = SPEEDS[tr.speed].pps;
+    const tr = tracks[sel], m = tr.mode;
+    /* the Notes sequence runs at the mode's own rate (Gen's, POLY's; Euclid: its fastest voice
+     * with hits), so every note lands on a step (user 2026-12-12: a Gen at another rate came
+     * out as two notes); the track's speed takes that rate */
+    const eucRates = m === MODE_EUCLID ? tr.euc.v.filter((v) => v.hits > 0).map((v) => v.rate) : [];
+    const rate = m === MODE_GEN ? tr.gen.rate : m === MODE_POLY ? tr.poly.rate
+        : m === MODE_EUCLID && eucRates.length ? eucRates.reduce((a, b) => (SPEEDS[b].pps < SPEEDS[a].pps ? b : a)) : tr.speed;
+    const pps = SPEEDS[rate].pps;
     /* the mode's whole cycle; if it doesn't fit from the loop start, start at
      * step 1 and take all 4 pages (user, 2026-11-28) */
     const cycle = m === MODE_EUCLID ? euclidCycle(tr.euc) : m === MODE_GEN ? genCycle(tr.gen)
@@ -4179,6 +4682,7 @@ function captureToNotes() {
     gid++;
     const t = sel, before = clonePattern(tr);
     setMode(MODE_NOTES);
+    if (tr.speed !== rate) { tr.speed = rate; dsp("spd", [t, pps]); }   /* the steps at the rate they were captured at */
     setLoop(base, length);
     for (let i = 0; i < STEPS; i++) { tr.steps[i] = []; resetStepValues(tr, i); }
     for (const [k, st] of steps) {
@@ -4216,7 +4720,7 @@ function restoreWhole(t, snap) {
     dsp("latch", [t, tr.latch ? 1 : 0]);
     applyMutation(t);
     resendAll(t);
-    sendArp(t); sendEuc(t); sendGen(t); sendPoly(t); sendDrum(t); sendLfo(t); sendMotion(t);
+    sendArp(t); sendEuc(t); sendGen(t); sendPoly(t); sendDrum(t); sendLfo(t); sendMotion(t); sendMoonoLocks(t);
     if (t === was) { updatePads(); page = Math.min(page, maxPage(tr)); }
     sel = was;
     markDirty(); paintLeds(); needsDraw = true;
@@ -4459,19 +4963,19 @@ function onStep(i, on) {
     i = page * PAGE + i;                             /* the step on the page shown */
     if (deleteHeld) { if (on) { deleteUsed = true; clearStep(i); } return; }
     if (copyHeld) { onCopyStep(i, on); return; }
-    /* Hold a step, press a later empty step: the held step's length reaches
-     * it (Move). The second press is only that: its release does nothing. */
+    /* Hold a step, press a later step: the held step's length reaches it (Move; a filled one too,
+     * so the note ties into its note). The second press is only that: its release does nothing. */
     if (on && hold.held >= 0 && hold.held !== i) {
         const tr = tracks[sel], h = hold.held, now = Date.now();
         /* pressed together with it (or with an empty step held): a tap of its own, toggled when let go (user 2026-12-05) */
         if (now - hold.pressAt < STEP_TOGETHER_MS || !tr.steps[h].length) { stepTaps.set(i, now); heldMore.add(i); }   /* (and held with it: pads / knobs set them all) */
-        if (now - hold.pressAt >= STEP_TOGETHER_MS && tr.steps[h].length && i > h && !tr.steps[i].length) {
+        if (now - hold.pressAt >= STEP_TOGETHER_MS && tr.steps[h].length && i > h) {   /* (a filled step too: the note ties into it, user 2026-12-11) */
             history.checkpoint(sel, gid, tr);
             tr.len[h] = nearestLength(Math.min(128, (i - h + 1) * SPEEDS[tr.speed].pps / 3));
             sendStep(sel, h);
             hold.knobEdit();                             /* used: letting go won't toggle it */
             heldOverlay = 1;                             /* LENGTH on screen until the step is let go */
-            showToast("LENGTH TO STEP " + (i + 1));
+            showToast(tr.steps[i].length ? "TIED INTO STEP " + (i + 1) : "LENGTH TO STEP " + (i + 1));
         }
         else if (tr.steps[i].length) heldMore.add(i);    /* another filled step: edited with it */
         extendTarget = i;
@@ -4553,6 +5057,18 @@ function onPad(i, on, vel) {
         return;
     }
     if (drumOn()) { onDrumPad(i, on); return; }       /* Drum: select a drum / mute it */
+    if (tracks[sel].mode === MODE_CHORDS && i >= COLOUR_PAD0) {   /* Chords: the top row */
+        if (i === LEAD_PAD) {                             /* LEAD: tap on (voice leading from the last chord) / off (root position) */
+            if (on) { const cp = tracks[sel].cperf; cp.lead = !cp.lead; markDirty(); showToast(cp.lead ? "LEAD: SMOOTH VOICING" : "ROOT POSITION"); }
+            updatePads();
+            return;
+        }
+        const c = COLOURS[i - COLOUR_PAD0];               /* a chord type: while held */
+        if (on) { colourHeld.add(c); showToast(c === "BORROW" ? "BORROW: AN OUTSIDE CHORD" : c); }
+        else colourHeld.delete(c);
+        updatePads();
+        return;
+    }
     /* Note view: the DSP sounds the pad; we track the chord and step edits.
      * Chords mode: a pad means its whole chord. */
     const chords = tracks[sel].mode === MODE_CHORDS;
@@ -4588,7 +5104,10 @@ function onPad(i, on, vel) {
             if (!padsHeld.some((v, k) => v && k !== i)) gid++;   /* a new chord: its own undo */
             chord.press(notes, i);
             if (entry) { entry.pending = true; entry.vel = Math.max(entry.vel, fullVel ? 127 : clamp(vel | 0, 1, 127)); }   /* step entry: written when every pad is let go */
-            if (chords) lastChordName = chordName(stackChord(padMap[i], root, scale, tracks[sel].chordSize));
+            if (chords) {   /* its name; the next chords voice from this one */
+                lastChordName = colourChord(padMap[i], root, scale, 0, chordColours()).name;
+                if (padUpper[i]) { chordPrev[sel] = padUpper[i]; updatePads(); }
+            }
             /* Euclid: what you play is what the hits play; Gen: where the line starts */
             const tr = tracks[sel];
             if (tr.mode === MODE_GEN && shift) {         /* Shift + pad: add that note to Gen's notes (again: take it out) */
@@ -4696,6 +5215,7 @@ function sendEverything() {
     sendScale();
     tracks.forEach((tr, t) => {
         if (tr.output !== 0) dsp("rout", [t, OUTPUTS[tr.output].bits]);
+        giveMoonoSound(t);
         if (tr.midiCh !== t) dsp("och", [t, tr.midiCh]);
         if (tr.muted) dsp("mute", [t, 1]);
         if (tr.lfo.on) sendLfo(t);
@@ -4745,6 +5265,7 @@ function duplicateProject() {
 function sendTrackState(t) {
     const tr = tracks[t];
     if (anyMotion(tr)) { sendMotionCc(t); sendMotion(t); }   /* recorded motion (a bank starts without) */
+    if (tr.output === OUT_MOONO) moonoPending.push([t, null]);   /* its per-step values (after its sound) */
     if (kbLock[t]) dsp("ktr", [t, kbLock[t]]);           /* a saved keyboard lock */
     if (drumType(tr)) sendHum(t);                        /* a DRUM-type track: its ROLE and HUM */
     if (tr.noPerf) dsp("nopf", [t, 1]);                   /* NoPerf: the Session leaves it alone */
@@ -4945,6 +5466,7 @@ globalThis.init = function () {
     /* The DSP starts empty on every open: send it the saved tracks. */
     tracks.forEach((tr, t) => {
         if (tr.output !== 0) dsp("rout", [t, OUTPUTS[tr.output].bits]);
+        giveMoonoSound(t);
         if (tr.midiCh !== t) dsp("och", [t, tr.midiCh]);
         if (tr.muted) dsp("mute", [t, 1]);
         if (tr.lfo.on) sendLfo(t);
@@ -4964,9 +5486,12 @@ globalThis.init = function () {
 globalThis.tick = function () {
     tickCount++;
     flushOutbox();
+    if (moonoPressure >= 0) { dsp("mpr", [sel, moonoPressure]); moonoPressure = -1; }   /* the latest only */
+    moonoTick();                                         /* after the outbox: a MOONO track's route exists before its sound */
     moveLayerTick();
     moveVolumeTick();
     /* long holds: Delete alone clears the track's sequence; Delete + a Session pad, the whole track */
+    if (moonoDel && !moonoDel.used && moonoLayer && Date.now() - moonoDel.at >= DELETE_HOLD_MS) { moonoDel.used = true; clearTrack(sel); }   /* (Moono's screen, too) */
     if (deleteHeld && !deleteUsed && view === "note" && !menu.open && dryTrack < 0 && !(performanceOn && view === "note") && Date.now() - deletePressAt >= DELETE_HOLD_MS) {   /* (Performance: held = DRY, never a clear) */
         deleteUsed = true;
         clearTrack(sel);
@@ -4975,6 +5500,7 @@ globalThis.tick = function () {
     /* a MUT / SPICE warning held by a knob that isn't held any more (its release went elsewhere): one flash, gone */
     if (warningKnob >= 0 && touched !== warningKnob) liveWarningReleased(warningKnob);
     if (ccPick && touched !== ccPick.knob) applyCcPick();   /* its knob let go (the release went elsewhere) */
+    ccRecTick();
     if (sessionClear && deleteHeld && Date.now() - sessionClear.at >= DELETE_HOLD_MS) {
         const t = sessionClear.t;
         sessionClear = null;
@@ -4997,6 +5523,10 @@ globalThis.tick = function () {
         const b = muteBlinkOn() ? 1 : 0;
         if (b !== muteBlinkWas) { muteBlinkWas = b; paintLeds(); }
     } else muteBlinkWas = -1;
+    if (tracks[sel].mode === MODE_CHORDS && tracks[sel].cperf.lead && view === "note" && !performanceOn) {   /* Chords' LEAD pad pulses */
+        const b = leadPulseOn() ? 1 : 0;
+        if (b !== leadPulseWas) { leadPulseWas = b; paintLeds(); }
+    } else leadPulseWas = -1;
     if (repaintAt.length && Date.now() >= repaintAt[0]) {
         repaintAt.shift();
         leds.invalidate();
@@ -5087,8 +5617,13 @@ globalThis.onMidiMessageInternal = function (data) {
     const on = type === 0x90 && d2 > 0;
 
     if (renaming) { onRenameInput(type, d1, d2); return; }
+    if (moonoLayer && moonoInput(type, d1, d2)) return;   /* Moono's screen: its knobs, jog, arrows, Back */
     /* pad pressure (poly aftertouch): the Session STUTTER pad's level while held */
-    if (type === 0xA0) { if (gStutOn && d1 === PAD_FIRST + STUTTER_PAD && view === "session") sendStutterLevel(stutterLevel(d2)); return; }
+    if (type === 0xA0) {
+        if (gStutOn && d1 === PAD_FIRST + STUTTER_PAD && view === "session") sendStutterLevel(stutterLevel(d2));
+        else if (d1 >= PAD_FIRST && d1 < PAD_FIRST + 32 && tracks[sel].output === OUT_MOONO) moonoPressure = d2;   /* to its Moono, next tick (the DSP's own copy first) */
+        return;
+    }
 
     /* Quit asked: the whole screen asks to confirm. Jog click quits; Back,
      * or any other press, stays. Turns and releases are ignored. */
@@ -5147,7 +5682,7 @@ globalThis.onMidiMessageInternal = function (data) {
                 }
             }
             if (on) { touched = d1; tuneMoved = 0; if (!deleteHeld) liveWarning(roleOf(d1)); }
-            else if (touched === d1) { touched = -1; overlayUntil = 0; liveWarningReleased(d1); if (ccPick && ccPick.knob === d1) applyCcPick(); }   /* let go: main screen at once (a chosen parameter now) */
+            else if (touched === d1) { touched = -1; overlayUntil = 0; liveWarningReleased(d1); if (ccPick && ccPick.knob === d1) applyCcPick(); ccRecEnd(); }   /* let go: main screen at once (a chosen parameter now) */
             if (!on) detents.reset(d1);
             if (d1 === 6) paintLeds();                   /* EVOL: the step buttons show the locks while touched */
             needsDraw = true;
@@ -5246,17 +5781,19 @@ globalThis.onMidiMessageInternal = function (data) {
         }
         if (d1 === CC_LOOP) { onLoopButton(d2 > 0); return; }
         /* Move's own screen and knobs for the track's Move track (user,
-         * 2026-11-30): Shift + Sample, from any page; Sample again = back to
+         * 2026-11-30): Sample, from any page; Sample again = back to
          * where you were. In Performance, Sample alone does nothing. */
         if (d1 === CC_SAMPLE && moveLayer) { if (d2 > 0) stopMoveLayer(); return; }
-        if (d1 === CC_SAMPLE && shift && view === "note" && hold.held < 0) {
-            if (d2 > 0) {
-                shiftUsed = true;
-                if (tracks[sel].output === 1) startMoveLayer();
-                else showWarning(["MOVE'S SCREEN:", "MOVE TRACKS ONLY"], 1500);
+        /* Sample (user 2026-12-11): a MOVE track, Move's own editor for it; a MOONO track, Moono's
+         * interface (neither has CC knobs); a USB track, CC mode on / off. Shift + Sample: nothing. */
+        if (d1 === CC_SAMPLE && (tracks[sel].output === 1 || tracks[sel].output === OUT_MOONO)) {
+            if (d2 > 0 && !menu.open && view === "note" && hold.held < 0) {
+                if (shift) shiftUsed = true;
+                if (tracks[sel].output === 1) startMoveLayer(); else startMoonoLayer(sel);
             }
             return;
         }
+        if (d1 === CC_SAMPLE && shift) return;
         if (d1 === CC_SAMPLE && !shift) {                 /* Sample (user 2026-12-05; double-tap Shift is Move's Shift lock): the CC knobs on / off, any page */
             if (d2 > 0 && !menu.open) { ccAll = !ccAll; layerFlashUntil = Date.now() + VOICE_FLASH_MS; paintLeds(); needsDraw = true; }   /* (a MOVE track: knob 1 = its Move volume) */
             return;

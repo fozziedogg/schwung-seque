@@ -55,6 +55,23 @@
       ]
     },
     {
+      "title": "Chords",
+      "lines": [
+        "Bottom 3 rows:",
+        " triads in the key.",
+        "Top row, hold: SUS2",
+        " SUS4 6 7 9 ADD9",
+        " BORROW (outside).",
+        "Top row, last: LEAD",
+        " = smooth voice",
+        " leading, on / off.",
+        "Knob 5: BASS.",
+        "Knob 6: STRUM.",
+        "Knob 7: HOLD.",
+        "Knob 8: SPREAD."
+      ]
+    },
+    {
       "title": "Knobs",
       "lines": [
         "Tap Sample: the CC",
@@ -64,9 +81,11 @@
         " jog: another CC.",
         "Move track: knob 1",
         " = its volume.",
-        "Shift + Sample:",
-        " Move's own knobs;",
-        " Sample comes back.",
+        "Sample on a MOVE",
+        " track: Move's own",
+        " knobs; on MOONO:",
+        " Moono's. Sample",
+        " again comes back.",
         "Shift + Record:",
         " the last pass as",
         " heard: plain notes",

@@ -1,6 +1,7 @@
 import { lfoDefaults } from "../src/lib/lfo.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { chordPerfDefaults } from "../src/lib/model.mjs";
 import { describeKnob, knobLabel, knobRole, knobLedColor, KNOB_WHITE, MODE_CHORDS, MODE_NOTES, MODE_DRUM } from "../src/lib/knobview.mjs";
 
 const step = { index: 4, notes: [60, 64, 67, 71], vel: 127, len: 8, nud: -23, cond: 11, rat: 8 };
@@ -40,10 +41,10 @@ test("no step held: knobs 1-4 are velocity, length, transpose, speed in every mo
 test("knob roles: one table for every mode; Shift never changes a knob's job", () => {
     const roles = (o) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => knobRole(i, o));
     assert.deepEqual(roles({ held: false, mode: MODE_NOTES }), ["vel", "len", "trans", "speed", null, null, null, null]);
-    assert.deepEqual(roles({ held: false, mode: MODE_CHORDS }), ["vel", "len", "trans", "speed", "size", "inv", "spread", "strum"]);
+    assert.deepEqual(roles({ held: false, mode: MODE_CHORDS }), ["vel", "len", "trans", "speed", "bass", "strum", "hold", "spread"]);
     assert.deepEqual(roles({ held: true, mode: MODE_CHORDS }), ["vel", "len", "tune", "nudge", "ssize", "sinv", "sspread", "sstrum"], "Chords: 5-7 this step's chord (size, inversion, spread), 8 its strum");
     assert.deepEqual(roles({ held: true, mode: MODE_NOTES }), ["vel", "len", "tune", "nudge", "prob", "cond", "rat", "rvel"]);
-    const d = describeKnob(7, { step: null, shift: false, mode: MODE_CHORDS, chord: { size: 1, inv: 0, spread: 0, strum: 30 } });
+    const d = describeKnob(5, { step: null, shift: false, mode: MODE_CHORDS, chord: { ...chordPerfDefaults(), strum: 30 } });
     assert.equal(d.name, "STRUM"); assert.equal(d.value, "30 MS");
 });
 
@@ -51,7 +52,8 @@ test("every knob label fits four characters", () => {
     const step = { index: 0, notes: [60, 64, 67], vel: 100, len: 4, nud: 0, prob: 100, cond: 0, rat: 1, rvel: 0 };
     const ctxs = [
         { step: null, velocity: 100, length: 4, trans: -28, speed: 4, mode: MODE_NOTES },
-        { step: null, velocity: 100, length: 4, trans: 0, speed: 4, mode: MODE_CHORDS, chord: { size: 0, inv: 0, spread: 0, strum: 0 } },
+        { step: null, velocity: 100, length: 4, trans: 0, speed: 4, mode: MODE_CHORDS, chord: { ...chordPerfDefaults(), strum: 0 } },
+        { step: null, mode: MODE_CHORDS, chord: { lead: false, bass: 2, hold: true, strum: 120 } },
         { step, mode: MODE_CHORDS },
     ];
     for (const c of ctxs) for (let i = 0; i < 8; i++) assert.ok(knobLabel(describeKnob(i, c)).length <= 4, knobLabel(describeKnob(i, c)));
@@ -96,7 +98,7 @@ test("Performance knobs: FOLLOW (1-4), EVOL, SPICE, LFO; Shift = the 8 CC knobs 
 });
 
 test("Performance knobs 7-8: the track's LFO depth (bipolar) and rate (bars or seconds)", () => {
-    const lfo = { on: 1, shape: 0, dest: 2, depth: -40, sync: 1, srate: 2, frate: lfoDefaults().frate, retrig: 0, uni: 0, cc: 74, ccch: -1 };
+    const lfo = { on: 1, shape: 0, dest: 2, depth: -40, sync: 1, srate: lfoDefaults().srate, frate: lfoDefaults().frate, retrig: 0, uni: 0, cc: 74, ccch: -1 };
     const d = describeKnob(6, { perf: true, mode: MODE_NOTES, lfo });
     assert.equal(d.name, "LFO DEPTH"); assert.equal(d.value, "-40%"); assert.match(d.scope, /TUNE SIN/);
     assert.equal(describeKnob(7, { perf: true, mode: MODE_NOTES, lfo }).value, "1 BAR");

@@ -12,3 +12,11 @@ devices/
 
 # local copies of the Move's projects (before risky changes)
 backups/
+
+# Moono's copies, made from moono/ by scripts/sync_moono.sh (test.sh and build.sh run it): edit moono/
+src/dsp/moono/
+src/lib/moono_*.mjs
+moono/build/
+moono/renders-delay/
+moono/renders-presets/
+moono/*.wav

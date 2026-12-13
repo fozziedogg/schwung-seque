@@ -179,3 +179,35 @@ test("a groove saved under an old name opens on its new one (the list cut down 2
     obj.settings.groove = "GALLOP";
     assert.equal(restore(obj, DEF).settings.groove, "GALLOP");
 });
+
+test("a MOVE track playing a device (a Schwung synth such as MOONO) keeps it; older saves are Move's own", () => {
+    const tracks = createTracks();
+    tracks[1].output = 1; tracks[1].mdev = 1; tracks[1].device = "moono";
+    const obj = snapshot(DEF, tracks);
+    const got = restore(obj, DEF);
+    assert.equal(got.tracks[1].mdev, 1); assert.equal(got.tracks[1].device, "moono");
+    delete obj.tracks[1].mdev;
+    assert.equal(restore(obj, DEF).tracks[1].mdev, 0);
+    obj.tracks[1].mdev = 7;
+    assert.equal(restore(obj, DEF).tracks[1].mdev, 0, "a bad value: Move's own");
+});
+
+test("a MOONO track keeps its sound and its automation (points); older per-step saves fill their steps; bad ones are dropped", () => {
+    const tracks = createTracks();
+    tracks[2].output = 2; tracks[2].mstate = "moono=2;cutoff=0.4";
+    tracks[2].mlocks = { cutoff: new Array(768).fill(null), emphasis: new Array(768).fill(null) };
+    tracks[2].mlocks.cutoff[25] = 0.065; tracks[2].mlocks.emphasis[0] = 0.5;
+    const obj = JSON.parse(JSON.stringify(snapshot(DEF, tracks)));
+    const got = restore(obj, DEF).tracks[2];
+    assert.equal(got.mstate, "moono=2;cutoff=0.4");
+    assert.equal(got.mlocks.cutoff.length, 768);
+    assert.equal(got.mlocks.cutoff[25], 0.065); assert.equal(got.mlocks.cutoff[24], null); assert.equal(got.mlocks.emphasis[0], 0.5);
+    obj.tracks[2].mlocks = { cutoff: [[3, 0.25]] };     /* an older save: one value a step */
+    assert.deepEqual(restore(obj, DEF).tracks[2].mlocks.cutoff.slice(18, 24), new Array(6).fill(0.25), "its step's points");
+    obj.tracks[2].mlocks = { "bad key!": { sub: 6, p: [[1, 0.2]] }, cutoff: { sub: 6, p: [[9999, 0.1], [2, "x"], [3, 0.25]] }, res: { sub: 4, p: [[1, 0.1]] } };
+    const g2 = restore(obj, DEF).tracks[2];
+    assert.deepEqual(Object.keys(g2.mlocks), ["cutoff"]);
+    assert.equal(g2.mlocks.cutoff[3], 0.25); assert.equal(g2.mlocks.cutoff[2], null);
+    assert.deepEqual(restore({ ...obj, tracks: obj.tracks.map((t, i) => (i === 2 ? { ...t, mlocks: undefined } : t)) }, DEF).tracks[2].mlocks, {});
+});
+

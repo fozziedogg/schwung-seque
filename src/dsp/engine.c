@@ -247,6 +247,14 @@ static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_sample
     gate_remove(e, ch, note);
     if (e->ngates >= ENG_MAX_GATES) { e->gate_overflows++; return; }
     mo_note_on(e->out, ch, note, vel);
+    /* Moono in Mono plays one note: a note still held from before ends right after this one starts (user
+     * 2026-12-11), so a tie (an overlap) slides into it under Legato and never slides back when
+     * this note ends first; without Legato it re-strikes as ever. (Not the pads played live.) */
+    if (ch >= 0 && ch < 16 && (e->out->route[ch] & MO_ROUTE_SYNTH) && !((e->synth_multi >> ch) & 1u))   /* (Duo / Para: they overlap) */
+        for (int i = 0; i < e->ngates; ) {
+            if (e->gates[i].ch == ch && e->gates[i].note != note) { mo_note_off(e->out, ch, e->gates[i].note); e->gates[i] = e->gates[--e->ngates]; }
+            else i++;
+        }
     pass_note(e, ch, note, vel, len_samples);             /* (as it went out: every change in) */
     if (ch >= 0 && ch < ENG_TRACKS) e->played[ch][note >> 5] |= 1u << (note & 31);
     if (ch >= 0 && ch < 32) e->trig_mask |= 1u << ch;   /* channel = track */
@@ -1307,6 +1315,7 @@ static void motion_glide(engine_t *e, int frames) {
 
 /* Stop: the live values motion replaced come back. */
 static void motion_restore(engine_t *e) {
+    if (e->step_fn) for (int t = 0; t < ENG_TRACKS; t++) e->step_fn(e->step_ctx, t, -1, e->cur_offset);   /* the knobs' own values back */
     for (int t = 0; t < ENG_TRACKS; t++) {
         const uint16_t s = e->mot_saved[t];
         for (int k = 0; k < 8; k++) e->mgl[t][k].len = 0;
@@ -1326,6 +1335,13 @@ static void fire_steps(engine_t *e) {
     for (int t = 0; t < ENG_TRACKS; t++) {
         eng_track_t *tr = &e->tracks[t];
         const int32_t tp = track_tp(e, tr);
+        if (tp >= 0 && e->step_fn && t < 16 && tp % tr->pps != 0 && !tr->muted) {   /* between steps: the points recorded there */
+            const int sub = (int)((tp % tr->pps) * ENG_SUB / tr->pps);
+            if (sub != e->step_sub[t]) {
+                e->step_sub[t] = (int8_t)sub;
+                e->step_fn(e->step_ctx, t, (tr->start + eng_dir_index(tr->dir, tp / tr->pps, tr->length)) * ENG_SUB + sub, e->cur_offset);
+            }
+        }
         if (tp < 0 || tp % tr->pps != 0) continue;
         int32_t pos = tp / tr->pps;
         int fresh = tr->fresh;
@@ -1333,6 +1349,7 @@ static void fire_steps(engine_t *e) {
         pass_step(e, t, tr, tp, pos);
         if (tr->muted) continue;
         if (t == 0) e->steps_fired++;
+        if (e->step_fn) { if (t < 16) e->step_sub[t] = 0; e->step_fn(e->step_ctx, t, (tr->start + eng_dir_index(tr->dir, pos, tr->length)) * ENG_SUB, e->cur_offset); }   /* before its notes */
         if (tr->mot_on || e->mot_saved[t] || ((e->msong_on >> t) & 1u))   /* motion: before its notes (a transpose lands on them) */
             motion_step(e, t, tr, tr->start + eng_dir_index(tr->dir, pos, tr->length), tr->start + eng_dir_index(tr->dir, pos + 1, tr->length), spp * tr->pps);
         if (e->rep[t].rate) continue;         /* beat repeat: it plays instead; the track keeps its place */
@@ -1440,12 +1457,14 @@ static void roll_hit(engine_t *e, int t, int queue) {
     if (tr->muted) return;
     int32_t gate = (int32_t)(samples_per_pulse(e) * rate / 2);
     e->repeating = 1;
-    play_note(e, tr->channel, e->roll[t].note, e->roll[t].vel, gate < 1 ? 1 : gate);
+    for (int k = 0; k < e->roll[t].n; k++) play_note(e, tr->channel, e->roll[t].notes[k], e->roll[t].vel, gate < 1 ? 1 : gate);
     e->repeating = 0;
     if (!queue) return;                       /* stopped: nothing to record */
-    __typeof__(e->rhit[0]) *h = &e->rhit[e->rhit_head % ENG_RHITS];
-    h->track = t; h->note = e->roll[t].note; h->vel = e->roll[t].vel; h->pulse = e->pulse; h->rate = rate;
-    e->rhit_head++;
+    for (int k = 0; k < e->roll[t].n; k++) {
+        __typeof__(e->rhit[0]) *h = &e->rhit[e->rhit_head % ENG_RHITS];
+        h->track = t; h->note = e->roll[t].notes[k]; h->vel = e->roll[t].vel; h->pulse = e->pulse; h->rate = rate; h->chord = k > 0;
+        e->rhit_head++;
+    }
 }
 
 static void roll_tick(engine_t *e) {
@@ -1469,9 +1488,15 @@ static void roll_free(engine_t *e, int frames) {
 }
 
 void eng_set_roll(engine_t *e, int track, int note, int vel, int rate) {
+    eng_set_roll_chord(e, track, &note, 1, vel, rate);
+}
+void eng_set_roll_chord(engine_t *e, int track, const int *notes, int n, int vel, int rate) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->roll[track].rate = clampi(rate, 0, 96);
-    e->roll[track].note = clampi(note, 0, 127);
+    e->roll[track].n = 0;
+    for (int k = 0; k < n && e->roll[track].n < ENG_STEP_NOTES; k++) e->roll[track].notes[e->roll[track].n++] = (int8_t)clampi(notes[k], 0, 127);
+    if (!e->roll[track].n) e->roll[track].notes[e->roll[track].n++] = 0;
+    e->roll[track].note = e->roll[track].notes[0];
     e->roll[track].vel = clampi(vel, 1, 127);
     e->roll[track].free = 0;
     if (e->roll[track].rate && !e->playing) roll_hit(e, track, 0);   /* stopped: from the moment you press */
@@ -2001,6 +2026,7 @@ void eng_join(engine_t *e, int32_t pulse) {
 
 void eng_block(engine_t *e, int frames, float host_bpm) {
     e->host_bpm = host_bpm;
+    e->cur_offset = 0;           /* what fires outside a pulse (gates, pending) is at the block's start */
     if (!e->playing) for (int k = 0; k < 2; k++) {
         if (e->sweep_in[k] < 0) continue;
         e->sweep_in[k] -= frames;
@@ -2070,6 +2096,7 @@ void eng_block(engine_t *e, int frames, float host_bpm) {
     if (e->playing) motion_glide(e, frames);
     /* Anything just queued with no delay (un-nudged notes) starts this block. */
     run_pending(e, 0);
+    e->cur_offset = 0;           /* and between blocks (pads played live): the next block's start */
 }
 
 /* ---- pattern switching ---- */

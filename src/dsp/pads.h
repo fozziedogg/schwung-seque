@@ -38,6 +38,8 @@ void pads_init(pads_t *p, midi_out_t *out);
 void pads_set_channel(pads_t *p, int ch);
 void pads_set_note(pads_t *p, int pad, int note);              /* -1 = silent */
 void pads_set_chord(pads_t *p, int pad, const int32_t *notes, int n);
+/* Is any pad sounding this note now? */
+int pads_sounding(const pads_t *p, int note);
 void pads_set_strum(pads_t *p, int samples);
 void pads_press(pads_t *p, int pad, int vel);
 void pads_release(pads_t *p, int pad);

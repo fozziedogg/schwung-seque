@@ -1,0 +1,198 @@
+{
+    "title": "Moono",
+    "children": [
+        {
+            "title": "Overview",
+            "lines": [
+                "Analog-style mono",
+                "synth: 2 oscillators,",
+                "sub and noise into a",
+                "driven ladder filter,",
+                "snappy envelopes, an",
+                "LFO and pad pressure."
+            ]
+        },
+        {
+            "title": "Moving around",
+            "lines": [
+                "Jog or < >: pages,",
+                "PLAY to MACRO.",
+                "Touch a knob: value.",
+                "Turn: its picture.",
+                "Shift + turn: finer.",
+                "Hold Shift: labels",
+                "show the Shift layer",
+                "(---- = none).",
+                "Jog click: presets.",
+                "In them, Shift + jog",
+                "click: save over the",
+                "one picked; + NEW:",
+                "save as a new one.",
+                "Delete + touch a",
+                "knob: its default.",
+                "Hold Delete alone:",
+                "clear the track's",
+                "steps and Moono",
+                "automation."
+            ]
+        },
+        {
+            "title": "Knob colours",
+            "lines": [
+                "Blue: Osc 1",
+                "Magenta: Osc 2",
+                "Orange: filter",
+                "Green: amp",
+                "Red: drive",
+                "Yellow: LFO",
+                "Cyan: velocity",
+                "Pink: key",
+                "Blue violet: delay",
+                "White: the rest",
+                "Struck-out label:",
+                "that amount is off."
+            ]
+        },
+        {
+            "title": "Pages",
+            "children": [
+                {
+                    "title": "PLAY",
+                    "lines": [
+                        "Cutoff, Resonance,",
+                        "Env Amt, F Decay,",
+                        "Glide, Age, Drive,",
+                        "Level.",
+                        "Shift: ENV key track,",
+                        "DRIV bass comp, GLID",
+                        "legato. A dot marks",
+                        "a Shift layer. CUT,",
+                        "RES: Shift is finer."
+                    ]
+                },
+                {
+                    "title": "ENV",
+                    "lines": [
+                        "Top row: amp ADSR",
+                        "(aATK...). Bottom:",
+                        "filter ADSR (fATK).",
+                        "Decay, release:",
+                        "5 ms to 10 s.",
+                        "Shift + aDEC/fDEC:",
+                        "decay shape: turn",
+                        "down for percussive.",
+                        "Shift + fATK: invert",
+                        "the filter contour.",
+                        "Shift + aSUS/fSUS:",
+                        "reset: each note",
+                        "starts from zero.",
+                        "Shift + aATK: Osc",
+                        "reset: each note's",
+                        "oscillators start at",
+                        "the same point."
+                    ]
+                },
+                {
+                    "title": "OSC",
+                    "lines": [
+                        "Shift + 1WAV: Tune,",
+                        "both oscillators.",
+                        "Osc 1: wave, level,",
+                        "pulse width. Osc 2:",
+                        "wave, level, tune.",
+                        "Sub, Noise.",
+                        "2TUN: turn for",
+                        "semitones, Shift +",
+                        "turn for cents.",
+                        "Shift + Sub: Square,",
+                        "Sine or Tri, one or",
+                        "two octaves down.",
+                        "Shift + 2WAV: sync.",
+                        "Shift + 2VOL: Lo, Osc",
+                        "2 as an LFO on the",
+                        "filter (2TUN = rate).",
+                        "Shift + NOIS: pink.",
+                        "Shift + 1PW: Voice:",
+                        "Mono, one note; Duo,",
+                        "two notes: the lower",
+                        "on Osc 1 and the sub,",
+                        "the higher on Osc 2;",
+                        "Para: as Duo, a let-go",
+                        "note's oscillator",
+                        "fades (A Release).",
+                        "One filter and one",
+                        "pair of envelopes:",
+                        "aRST, Legato apply."
+                    ]
+                },
+                {
+                    "title": "MOD",
+                    "lines": [
+                        "LFO wave and rate.",
+                        "Shift + Rate: Time",
+                        "(Hz) or Tempo (1/4,",
+                        "1/8T..). Trg: Free,",
+                        "Trig, Hold, One,",
+                        "Half. Pol: Bipolar,",
+                        "or Unipolar: up only.",
+                        "Fade: left in,",
+                        "right out. Ctrl:",
+                        "always, wheel,",
+                        "pressure, off.",
+                        "Vibrato, LFO>Filter."
+                    ]
+                },
+                {
+                    "title": "DELAY",
+                    "lines": [
+                        "A stereo analog-style",
+                        "delay, after the amp.",
+                        "TIME 35 ms - 2 s;",
+                        "Shift: Sync (1/32 to",
+                        "1 bar). Moving it",
+                        "bends the echoes.",
+                        "FDBK repeats; near",
+                        "the top it sings.",
+                        "TONE 0: a light",
+                        "touch. -: darker,",
+                        "softer, warmer. +:",
+                        "brighter, crisp.",
+                        "L:R: the left echo",
+                        "sooner (-) or later",
+                        "(+); 0 even. Synced",
+                        "it steps: 1/2 2/3 3/4",
+                        "Even 4/3 3/2 2x.",
+                        "Shift: Ping.",
+                        "MIX (knob 8) 0 = off;",
+                        "Shift: Send (dry",
+                        "stays, the default)",
+                        "or Blend (dry fades).",
+                        "Delete + touch: 0."
+                    ]
+                },
+                {
+                    "title": "MACRO",
+                    "lines": [
+                        "Top: the sound's",
+                        "macros, centre off",
+                        "(struck out), turn",
+                        "either way. 1 BRIT",
+                        "brightness, 2 LEN",
+                        "envelopes, 3 THIK",
+                        "drive, detune, sub.",
+                        "4 PRES: pressure to",
+                        "the filter.",
+                        "Bottom: playing.",
+                        "VELF, VELA: velocity",
+                        "to filter and amp.",
+                        "VEL>: velocity, KEY>:",
+                        "the note from middle",
+                        "C, push a control.",
+                        "Shift + turn VEL> or",
+                        "KEY>: which one."
+                    ]
+                }
+            ]
+        }
+    ]
+}
