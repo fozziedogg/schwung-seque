@@ -5,7 +5,7 @@
   "api_version": 2,
   "author": "jmattchan",
   "license": "MIT",
-  "description": "16-track step sequencer for USB gear, Move tracks and its built-in Moono mono synth: Notes, Chords, Arp, Euclid, Gen, GEARS and Drum modes, patterns, grooves, CC knobs",
+  "description": "16-track MIDI step sequencer for USB gear and Move's own tracks, with Moono, a built-in Moog-style mono synth: Notes, Chords, Arp, Euclid, Gen, GEARS and Drum modes, 8 patterns a track, grooves, per-track CC knobs and LFOs, recording and Capture. A browser page (move.local:7700) for your projects and your gear's CC profiles, made straight from midi.guide charts",
   "component_type": "tool",
   "ui": "ui.js",
   "dsp": "dsp.so",
