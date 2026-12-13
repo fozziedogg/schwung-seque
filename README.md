@@ -1,5 +1,9 @@
 # seque
 
+***DEC 12 2026 update
+Have added a lot of changes here and sorry old projects won't load I suspect.  Main improvements are improved Chord layout (with momentary pad switches for different chord types), and Moono - my attempt to vibe code a nice simple Moog-like monosynth with stereo delay.  So it's like a synth that comes with Seque and you assign a track to it (two instances max).  Lots of UI and control improvements.  If you are enjoying this please let me know. - Matt
+
+
 A 16-track MIDI step sequencer for [Ableton Move](https://www.ableton.com/move/), running as a
 [Schwung](https://github.com/charlesvestal/schwung) tool. It plays your USB MIDI gear (through
 Move's USB-A port), Move's own four tracks and Moono, a mono synth built into seque, all with
