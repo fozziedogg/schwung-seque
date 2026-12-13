@@ -1668,19 +1668,17 @@ static void test_gtrans(void) {
     eng_set_gtrans(&eng, 0);
 }
 
-/* Motion: a transpose lands on its step and holds (a step without a value
- * keeps the last), Stop puts the live value back; a CC knob's value goes out
- * on its step and glides to the next step's; a lane the hand holds waits. */
+/* Motion: a CC knob's value goes out on its step and glides to the next
+ * step's; a step without one sends the knob's own; a lane the hand holds waits;
+ * the notes are untouched. */
 static void test_motion(void) {
     reset(ENG_SRC_INTERNAL);
     const int32_t c = 60;
     for (int i = 0; i < 4; i++) eng_set_step(&eng, 0, i, 100, 1, 0, 0, 100, 1, 0, &c, 1);
     eng_set_loop(&eng, 0, 0, 4);
-    const int32_t up2 = 2, none = ENG_MOT_NONE;
-    eng_set_motion(&eng, 0, ENG_MOT_TRANS, 2, &up2, 1);
-    CHECK(eng.tracks[0].mot_on == (1u << ENG_MOT_TRANS));
     const int32_t cc[2] = { 0, 100 };
     eng_set_motion(&eng, 0, ENG_MOT_CC0 + 3, 0, cc, 2);
+    CHECK(eng.tracks[0].mot_on == (1u << 3));
     eng_set_motion_cc(&eng, 0, 3, 21, -1, -1);
     eng_play(&eng, 1);
     run_blocks((int)(SR * 1.1 / BLOCK));          /* a little over 8 steps at 120 BPM */
@@ -1690,34 +1688,23 @@ static void test_motion(void) {
         if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21 && nc < 400) ccs[nc++] = wire[i].p[3];
     }
     CHECK(nn >= 8);
-    CHECK(notes[0] == 60 && notes[1] == 60 && notes[2] == 64 && notes[3] == 60);   /* C major: 2 scale steps = E; then back to its own (0) */
-    CHECK(notes[4] == 60 && notes[6] == 64 && notes[7] == 60);   /* every pass the same */
+    for (int k = 0; k < 8; k++) CHECK(notes[k] == 60);   /* motion leaves the notes alone */
     CHECK(nc > 10 && ccs[0] == 0);
     int mono = 1, hit100 = 0;
     for (int k = 1; k < nc; k++) { if (ccs[k] < ccs[k - 1] && ccs[k] != 0) mono = 0; if (ccs[k] == 100) hit100 = 1; }
     CHECK(hit100 && mono);                         /* 0 glides up to 100 over step 1 (then 0 again on the next pass) */
     eng_play(&eng, 0);
-    CHECK(eng.ktrans[0] == 0);                     /* Stop: the live transpose back */
-    /* the song keyboard's lane: this track's in place of the live one; a CC's own value where nothing is recorded */
+    /* a CC's own value where nothing is recorded */
     eng_clear_motion(&eng, 0, -1);
-    eng_set_gtrans(&eng, 1);
-    const int32_t s3 = 3;
-    eng_set_motion(&eng, 0, ENG_MOT_SONG, 1, &s3, 1);
     eng_set_motion(&eng, 0, ENG_MOT_CC0 + 3, 0, cc, 1);
     eng_set_motion_cc(&eng, 0, 3, 21, -1, 50);
     nwire = 0;
     eng_play(&eng, 1);
     run_blocks((int)(SR * 0.6 / BLOCK));
-    nn = 0; nc = 0;
-    for (int i = 0; i < nwire; i++) {
-        if (wire[i].p[1] == 0x90 && nn < 16) notes[nn++] = wire[i].p[2];
-        if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21 && nc < 400) ccs[nc++] = wire[i].p[3];
-    }
-    CHECK(nn >= 3 && notes[0] == 62 && notes[1] == 65 && notes[2] == 62);   /* gtrans 1 = D; the lane's 3 = F on step 2 only */
+    nc = 0;
+    for (int i = 0; i < nwire; i++) if (wire[i].p[1] == 0xB0 && wire[i].p[2] == 21 && nc < 400) ccs[nc++] = wire[i].p[3];
     CHECK(nc >= 2 && ccs[0] == 0 && ccs[1] == 50);  /* step 1 recorded, step 2: the knob's own */
     eng_play(&eng, 0);
-    CHECK(eng.msong_on == 0);
-    eng_set_gtrans(&eng, 0);
     /* the hand holds the CC lane: none of its motion goes out */
     eng_motion_hold(&eng, 0, 1 << 3);
     nwire = 0;
@@ -1728,8 +1715,7 @@ static void test_motion(void) {
     CHECK(held == 0);
     eng_play(&eng, 0);
     eng_clear_motion(&eng, 0, -1);
-    CHECK(eng.tracks[0].mot_on == 0 && eng.tracks[0].mot[ENG_MOT_TRANS][2] == ENG_MOT_NONE);
-    (void)none;
+    CHECK(eng.tracks[0].mot_on == 0 && eng.tracks[0].mot[3][0] == ENG_MOT_NONE);
 }
 
 /* Pass capture: the last whole pass as it went out (transposed, the

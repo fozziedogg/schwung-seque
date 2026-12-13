@@ -794,7 +794,8 @@ static void render_ctrl(moono_t *m, float *out) {
     const float in_gain = LADDER_IN * drive;
     const int model = (int)m->p[MP_FILTER];
     const int passes = (int)m->p[MP_PASSES] + 1;
-    const float l1 = m->s_l1 * m->s_l1, l2 = m->p[MP_OSC2_LO] >= 0.5f ? 0.0f : m->s_l2 * m->s_l2;
+    const int lo2 = m->p[MP_OSC2_LO] >= 0.5f;   /* Osc 2 in Lo: a modulator only (control_tick), not heard */
+    const float l1 = m->s_l1 * m->s_l1, l2 = lo2 ? 0.0f : m->s_l2 * m->s_l2;
     const int sync = m->p[MP_OSC_SYNC] >= 0.5f, pink = m->p[MP_NOISE_PINK] >= 0.5f;
     const float ls = m->s_lsub * m->s_lsub, ln = m->s_lnoise * m->s_lnoise;
     /* The mixer: past one full oscillator's worth, the sum goes into the filter scaled down to one
@@ -865,7 +866,12 @@ static void render_ctrl(moono_t *m, float *out) {
         m->ph1 = p1;
         float o1 = osc_sample(p1, dt1, w1, pw);
         float o2;
-        if (sync) o2 = osc2_sync(m, dt2, w2, pw2, wrapped ? 1.0f - p1 / dt1 : 2.0f);
+        if (lo2) {                              /* silent: just its phase on, ready for Lo off (no band-limiting to pay for) */
+            float p2 = m->ph2 + dt2;
+            if (p2 >= 1.0f) p2 -= 1.0f;
+            m->ph2 = p2; o2 = 0.0f;
+            m->o2_prev = osc_naive(p2, w2, pw2); m->o2_res = 0.0f;
+        } else if (sync) o2 = osc2_sync(m, dt2, w2, pw2, wrapped ? 1.0f - p1 / dt1 : 2.0f);
         else {
             float p2 = m->ph2 + dt2;
             if (p2 >= 1.0f) p2 -= 1.0f;

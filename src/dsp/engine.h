@@ -40,15 +40,14 @@
 #define ENG_LEN_INF     255         /* a step's LEN = INF: held until its step changes, the track mutes or Stop */
 #define ENG_GATE_INF    0x7FFFFFFF  /* an INF note's gate (never counts down to 0 in a session) */
 #define ENG_PULSES_32ND 3
-/* Motion (user 2026-12-05): a track's controls recorded per step into its
- * pattern, played back as its steps come round (every mode). Lanes: the 8 CC
- * knobs (by knob: the CC is the knob's, mcc), the keyboard's transpose (scale
- * steps), LFO depth, LFO rate (the DSP's units: pulses or ms), FOLLOW's HARM,
- * HUM, the Session's song keyboard (this track's, in place of the live one).
- * A step without a value: the control's own setting again. */
-#define ENG_MOT_LANES   14
+/* Motion (user 2026-12-05): a track's CC knobs recorded per step into its
+ * pattern, played back as its steps come round (every mode), one lane a knob
+ * (the CC is the knob's, mcc). A step without a value: the knob's own. (Lanes
+ * for transpose, the LFO, HARM, HUM and the song keyboard went with
+ * performance recording, 2026-12-13.) */
+#define ENG_MOT_LANES   8
 #define ENG_MOT_NONE    (-32768)
-enum { ENG_MOT_CC0 = 0, ENG_MOT_TRANS = 8, ENG_MOT_LDEP, ENG_MOT_LRATE, ENG_MOT_HARM, ENG_MOT_HUM, ENG_MOT_SONG };
+enum { ENG_MOT_CC0 = 0 };
 #define ENG_NUDGE_MAX   23          /* micro-timing, 24ths of a step, either way */
 #define ENG_MAX_PENDING 2048        /* nudged / ratcheted note-ons waiting to fire */
 #define ENG_RATCHET_MAX 8
@@ -306,14 +305,10 @@ typedef struct {
     int32_t pend_elapsed;           /* run_pending: frames being counted down now */
     int32_t feel_late;              /* Arp / Euclid / Gen / GEARS: swing or GROOVE delay for the notes played now (tick_feel) */
     /* Motion, live (per track): the CC knobs' CCs, lanes held off while the
-     * hand has them (a knob touched, a key held), CC glides to the next
-     * step's value, and the live values motion replaced (back at Stop). */
+     * hand has them (a knob touched), CC glides to the next step's value. */
     struct { int8_t num, ch; int16_t base; } mcc[ENG_TRACKS][8];   /* ch -1 = the track's; base: the knob's own value (-1 unknown) */
-    uint32_t msong_on;              /* tracks playing a recorded song transpose (msong) instead of gtrans */
-    int32_t  msong[ENG_TRACKS];
     uint16_t mot_hold[ENG_TRACKS];
     struct { int16_t from, to, last; int32_t at, len; } mgl[ENG_TRACKS][8];   /* len 0 = none; last: the value sent (-1 none) */
-    uint16_t mot_saved[ENG_TRACKS]; /* lanes whose live value is kept in mot_live */
     /* Pass capture: three passes a track (the last whole one, this one, the next's early notes) */
     eng_pass_t pass[ENG_TRACKS][3];
     int32_t pass_epoch[ENG_TRACKS], pass_from[ENG_TRACKS], pass_done[ENG_TRACKS], pass_key[ENG_TRACKS], pass_last_tp[ENG_TRACKS];
@@ -321,7 +316,6 @@ typedef struct {
     int32_t sched_feel;             /* schedule_step: the swing / GROOVE part of its delay (left out of ct1) */
     int32_t cap_ct1;                /* play_note: the note's ct1 (run_pending) */
     struct { int32_t id, track, ok, plen, pps; eng_pass_t p; } snap;   /* the pass the UI reads */
-    int32_t mot_live[ENG_TRACKS][ENG_MOT_LANES];
     int32_t cur_step1;              /* play_note: the INF step this note is from (+1; 0 = none) */
     int32_t cur_tp[ENG_TRACKS];     /* this pulse's position for each track (pulses from its origin, after DRIFT; -1 = none) */
     int32_t last_tp[ENG_TRACKS];    /* the last position run: DRIFT never runs one twice or skips one */

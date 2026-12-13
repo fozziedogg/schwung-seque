@@ -8,7 +8,7 @@
  *
  * Step data only: notes and per-step values. Mutes, transpose and settings
  * are live controls, not undone; except a checkpoint taken with live = true
- * (Capture into Notes, which turns MUT / SPICE off) also keeps those two.
+ * (Capture into Notes, which turns EVOL / SPICE off) also keeps those two.
  */
 
 import { STEP_FIELDS as FIELDS } from "./model.mjs";

@@ -1,5 +1,5 @@
 /*
- * EVOL (Performance knob 7, replacing MUT; user 2026-12-02): the melody
+ * EVOL (Performance knob 5, replacing MUT; user 2026-12-02): the melody
  * evolves as a LIVE LAYER (the steps you wrote are never edited; Capture
  * writes it in). Musical at the low end, radical at the top:
  *

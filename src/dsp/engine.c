@@ -222,7 +222,7 @@ static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_sample
         const lfo_t *lf = &e->lfo[ch];
         const float lv = lfo_now(lf);
         const int kit = e->tracks[ch].drum.on;   /* a drum kit: each note is a drum, never moved */
-        int deg = kit ? 0 : e->ktrans[ch] + (e->tracks[ch].mel && !e->noperf[ch] ? ((e->msong_on >> ch) & 1u ? e->msong[ch] : e->gtrans) : 0) + eng_follow_degrees(e, ch) + eng_follow_phrase(e, ch);   /* (+ Session TRNS: MEL tracks) */   /* the keyboard (Performance), FOLLOW (+ PHRS): in scale steps */
+        int deg = kit ? 0 : e->ktrans[ch] + (e->tracks[ch].mel && !e->noperf[ch] ? e->gtrans : 0) + eng_follow_degrees(e, ch) + eng_follow_phrase(e, ch);   /* (+ Session TRNS: MEL tracks) */   /* the keyboard (Performance), FOLLOW (+ PHRS): in scale steps */
         if (lv != 0.0f) {
             if (lf->dest == LFO_VELO) vel = clampi(vel + (int)lroundf(lv * 64.0f), 1, 127);
             else if (lf->dest == LFO_LEN && len_samples != ENG_GATE_INF) { len_samples = (int32_t)(len_samples * powf(2.0f, lv * 2.0f)); if (len_samples < 1) len_samples = 1; }   /* x1/4 .. x4 */
@@ -986,7 +986,6 @@ void eng_set_accent(engine_t *e, int track, int accent) {
 void eng_set_hum(engine_t *e, int track, int amount) {
     if (track < 0 || track >= ENG_TRACKS) return;
     tgt(e, track)->hum = clampi(amount, 0, ENG_HUM_MAX);
-    if (!e->bank_edit) e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_HUM);
 }
 
 void eng_set_track_role(engine_t *e, int track, int role) {
@@ -1007,7 +1006,6 @@ void eng_set_follow(engine_t *e, int track, int on, int harm, int mode) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->tracks[track].follow = on ? 1 : 0;
     e->tracks[track].harm = clampi(harm, -14, 14);
-    e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_HARM);
     e->tracks[track].fmode = mode ? 1 : 0;
 }
 void eng_set_chord_src(engine_t *e, int track) {
@@ -1197,8 +1195,6 @@ static void hum_schedule(engine_t *e, const eng_track_t *tr, const eng_step_t *s
 
 /* ---- motion ---- */
 
-static void mot_unkeep(engine_t *e, int t, int m);
-
 void eng_set_motion(engine_t *e, int track, int lane, int from, const int32_t *v, int n) {
     if (track < 0 || track >= ENG_TRACKS || lane < 0 || lane >= ENG_MOT_LANES) return;
     eng_track_t *tr = tgt(e, track);
@@ -1218,7 +1214,6 @@ void eng_clear_motion(engine_t *e, int track, int lane) {
     for (int m = lane < 0 ? 0 : lane; m < (lane < 0 ? ENG_MOT_LANES : lane + 1); m++) {
         for (int i = 0; i < ENG_MAX_STEPS; i++) tr->mot[m][i] = ENG_MOT_NONE;
         tr->mot_on &= (uint16_t)~(1u << m);
-        if (!e->bank_edit && m >= 8) mot_unkeep(e, track, m);
     }
 }
 
@@ -1229,27 +1224,10 @@ void eng_set_motion_cc(engine_t *e, int track, int k, int num, int ch, int base)
     e->mcc[track][k].base = (int16_t)(base < 0 ? -1 : clampi(base, 0, 127));
 }
 
-/* A lane's own setting back (what motion replaced). */
-static void mot_unkeep(engine_t *e, int t, int m) {
-    if (m == ENG_MOT_SONG) { e->msong_on &= ~(1u << t); return; }
-    if (!(e->mot_saved[t] & (1u << m))) return;
-    const int32_t v = e->mot_live[t][m];
-    switch (m) {
-    case ENG_MOT_TRANS: e->ktrans[t] = v; break;
-    case ENG_MOT_LDEP:  e->lfo[t].depth = v; break;
-    case ENG_MOT_LRATE: e->lfo[t].rate = v; break;
-    case ENG_MOT_HARM:  e->tracks[t].harm = v; break;
-    case ENG_MOT_HUM:   e->tracks[t].hum = v; break;
-    default: break;
-    }
-    e->mot_saved[t] &= (uint16_t)~(1u << m);
-}
-
 void eng_motion_hold(engine_t *e, int track, int lanes) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->mot_hold[track] = (uint16_t)lanes;
     for (int k = 0; k < 8; k++) if (lanes & (1 << k)) e->mgl[track][k].len = 0;   /* the hand has it: no glide */
-    for (int m = 8; m < ENG_MOT_LANES; m++) if (lanes & (1 << m)) mot_unkeep(e, track, m);   /* and its own setting */
 }
 
 static void mot_cc_send(engine_t *e, int t, int k, int v) {
@@ -1262,13 +1240,6 @@ static void mot_cc_send(engine_t *e, int t, int k, int v) {
     if (l->dest == LFO_CC && l->cc == e->mcc[t][k].num && l->cc_ch == ch) l->cc_base = v;
 }
 
-/* Keep a live value before motion replaces it (put back at Stop). */
-static void mot_keep(engine_t *e, int t, int m, int32_t live) {
-    if (e->mot_saved[t] & (1u << m)) return;
-    e->mot_saved[t] |= (uint16_t)(1u << m);
-    e->mot_live[t][m] = live;
-}
-
 /* Track t's step idx has come round: its motion. The CC knobs glide on to
  * the next step's value (if it has one) over the step. */
 static void motion_step(engine_t *e, int t, eng_track_t *tr, int idx, int next, double step_samples) {
@@ -1276,28 +1247,15 @@ static void motion_step(engine_t *e, int t, eng_track_t *tr, int idx, int next, 
     if (idx < 0 || idx >= ENG_MAX_STEPS) return;
     for (int m = 0; m < ENG_MOT_LANES; m++) {
         if (e->mot_hold[t] & (1u << m)) continue;
-        if (!(on & (1u << m))) { if (m >= 8) mot_unkeep(e, t, m); continue; }   /* (a pattern without it: its own setting) */
+        if (!(on & (1u << m))) continue;
         const int v = tr->mot[m][idx];
-        if (m < 8) {
-            const int nv = next >= 0 && next < ENG_MAX_STEPS ? tr->mot[m][next] : ENG_MOT_NONE;
-            if (v != ENG_MOT_NONE) mot_cc_send(e, t, m, clampi(v, 0, 127));
-            else if (e->mcc[t][m].base >= 0) mot_cc_send(e, t, m, e->mcc[t][m].base);   /* nothing recorded here: the knob's own */
-            if (v != ENG_MOT_NONE && nv != ENG_MOT_NONE && nv != v) {
-                e->mgl[t][m].from = (int16_t)clampi(v, 0, 127); e->mgl[t][m].to = (int16_t)clampi(nv, 0, 127);
-                e->mgl[t][m].at = 0; e->mgl[t][m].len = (int32_t)step_samples;
-            } else e->mgl[t][m].len = 0;
-            continue;
-        }
-        if (v == ENG_MOT_NONE) { mot_unkeep(e, t, m); continue; }   /* nothing recorded here: its own setting */
-        switch (m) {
-        case ENG_MOT_SONG:  e->msong[t] = clampi(v, -48, 48); e->msong_on |= 1u << t; break;
-        case ENG_MOT_TRANS: mot_keep(e, t, m, e->ktrans[t]); e->ktrans[t] = clampi(v, -48, 48); break;
-        case ENG_MOT_LDEP:  mot_keep(e, t, m, e->lfo[t].depth); e->lfo[t].depth = clampi(v, -100, 100); break;
-        case ENG_MOT_LRATE: mot_keep(e, t, m, e->lfo[t].rate); e->lfo[t].rate = e->lfo[t].sync ? clampi(v, 1, 96 * 64) : clampi(v, 50, 30000); break;
-        case ENG_MOT_HARM:  mot_keep(e, t, m, tr->harm); tr->harm = clampi(v, -14, 14); break;
-        case ENG_MOT_HUM:   mot_keep(e, t, m, tr->hum); tr->hum = clampi(v, 0, ENG_HUM_MAX); break;
-        default: break;
-        }
+        const int nv = next >= 0 && next < ENG_MAX_STEPS ? tr->mot[m][next] : ENG_MOT_NONE;
+        if (v != ENG_MOT_NONE) mot_cc_send(e, t, m, clampi(v, 0, 127));
+        else if (e->mcc[t][m].base >= 0) mot_cc_send(e, t, m, e->mcc[t][m].base);   /* nothing recorded here: the knob's own */
+        if (v != ENG_MOT_NONE && nv != ENG_MOT_NONE && nv != v) {
+            e->mgl[t][m].from = (int16_t)clampi(v, 0, 127); e->mgl[t][m].to = (int16_t)clampi(nv, 0, 127);
+            e->mgl[t][m].at = 0; e->mgl[t][m].len = (int32_t)step_samples;
+        } else e->mgl[t][m].len = 0;
     }
 }
 
@@ -1313,21 +1271,10 @@ static void motion_glide(engine_t *e, int frames) {
         }
 }
 
-/* Stop: the live values motion replaced come back. */
+/* Stop: the knobs' own values back, no glides left running. */
 static void motion_restore(engine_t *e) {
     if (e->step_fn) for (int t = 0; t < ENG_TRACKS; t++) e->step_fn(e->step_ctx, t, -1, e->cur_offset);   /* the knobs' own values back */
-    for (int t = 0; t < ENG_TRACKS; t++) {
-        const uint16_t s = e->mot_saved[t];
-        for (int k = 0; k < 8; k++) e->mgl[t][k].len = 0;
-        e->msong_on &= ~(1u << t);
-        if (!s) continue;
-        if (s & (1u << ENG_MOT_TRANS)) e->ktrans[t] = e->mot_live[t][ENG_MOT_TRANS];
-        if (s & (1u << ENG_MOT_LDEP)) e->lfo[t].depth = e->mot_live[t][ENG_MOT_LDEP];
-        if (s & (1u << ENG_MOT_LRATE)) e->lfo[t].rate = e->mot_live[t][ENG_MOT_LRATE];
-        if (s & (1u << ENG_MOT_HARM)) e->tracks[t].harm = e->mot_live[t][ENG_MOT_HARM];
-        if (s & (1u << ENG_MOT_HUM)) e->tracks[t].hum = e->mot_live[t][ENG_MOT_HUM];
-        e->mot_saved[t] = 0;
-    }
+    for (int t = 0; t < ENG_TRACKS; t++) for (int k = 0; k < 8; k++) e->mgl[t][k].len = 0;
 }
 
 static void fire_steps(engine_t *e) {
@@ -1350,7 +1297,7 @@ static void fire_steps(engine_t *e) {
         if (tr->muted) continue;
         if (t == 0) e->steps_fired++;
         if (e->step_fn) { if (t < 16) e->step_sub[t] = 0; e->step_fn(e->step_ctx, t, (tr->start + eng_dir_index(tr->dir, pos, tr->length)) * ENG_SUB, e->cur_offset); }   /* before its notes */
-        if (tr->mot_on || e->mot_saved[t] || ((e->msong_on >> t) & 1u))   /* motion: before its notes (a transpose lands on them) */
+        if (tr->mot_on)   /* motion: the CC knobs, before its notes */
             motion_step(e, t, tr, tr->start + eng_dir_index(tr->dir, pos, tr->length), tr->start + eng_dir_index(tr->dir, pos + 1, tr->length), spp * tr->pps);
         if (e->rep[t].rate) continue;         /* beat repeat: it plays instead; the track keeps its place */
         if (tr->euc.on || tr->gen.on || tr->poly.on) continue;   /* Euclid / Gen / POLY: they play instead */
@@ -1510,7 +1457,6 @@ void eng_set_fill(engine_t *e, int on) { e->fill = on ? 1 : 0; }
 void eng_set_lfo(engine_t *e, int track, int on, int shape, int dest, int depth, int sync, int rate, int retrig, int uni, int cc, int cc_ch, int cc_base) {
     if (track < 0 || track >= ENG_TRACKS) return;
     lfo_t *l = &e->lfo[track];
-    e->mot_saved[track] &= (uint16_t)~((1u << ENG_MOT_LDEP) | (1u << ENG_MOT_LRATE));
     l->on = on ? 1 : 0;
     l->shape = clampi(shape, 0, LFO_SHAPES - 1);
     l->dest = clampi(dest, 0, LFO_DESTS - 1);
@@ -1533,7 +1479,6 @@ void eng_set_noperf(engine_t *e, int track, int on) { if (track >= 0 && track < 
 void eng_set_ktrans(engine_t *e, int track, int semis) {
     if (track < 0 || track >= ENG_TRACKS) return;
     e->ktrans[track] = clampi(semis, -48, 48);
-    e->mot_saved[track] &= (uint16_t)~(1u << ENG_MOT_TRANS);
 }
 
 static void click(engine_t *e, int accent, int countin) {

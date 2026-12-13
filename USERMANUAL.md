@@ -89,7 +89,7 @@ Entering and editing steps, pages and loop length work the same in every step-ba
 
 **GEARS.** Two 4-note sequencers driven by four clock dividers (knobs 5–8), for shifting polyrhythms. Steps 9–16 route each divider to sequencer A or B. Inspired by the Subharmonicon.
 
-**Drum.** For a Move kit or a drum machine (set in Track settings). The left pads choose a drum; the right pads play it at 8 velocities or as rolls. The step buttons show the chosen drum's lane. Knobs 5–8 give the chosen drum a Euclidean pattern and accents.
+**Drum.** For a Move kit or a drum machine (set in Track settings). The left pads choose a drum; the right pads play it at 8 velocities or as rolls. The step buttons show the chosen drum's lane. Knobs 5–7 give the chosen drum a Euclidean pattern (hits, steps) and accents; Loop + Left / Right rotates it.
 
 ## Step sequencing basics
 
@@ -169,7 +169,7 @@ Play one track live while it keeps running in its mode. Nothing here changes you
 
 **FOLLOW** makes a track move with the chords of another track. Choose that chord track in Keys & Scales (Shift + Step 9).
 
-**Tap Sample** for the CC knobs: 8 knobs that control your synth. On a MOONO track, Sample opens Moono's own screen instead (see [Moono](#moono)).
+**Tap Sample** for the CC knobs: 8 knobs that control your synth (their rings turn pale cyan and Sample flashes). On a MOONO track, Sample opens Moono's own screen instead (see [Moono](#moono)).
 
 **Hold Delete** to hear the track dry, with every live change bypassed.
 
@@ -181,7 +181,7 @@ Moono is a Moog-style mono synth that lives inside seque: no cables, MIDI or Sch
 
 **Getting it.** In Track settings (Shift + Note/Session), set Output to **MOONO**. Type can be MEL or DRUM.
 
-**Shaping the sound.** Press **Sample** to open Moono's screen. Press Sample or Back to return to seque. While it's open, the pads, steps and transport still work as usual.
+**Shaping the sound.** Press **Sample** to open Moono's screen. Press Sample or Back to return to seque. While it's open, Sample flashes pale cyan, and the pads, steps and transport still work as usual. Pick another MOONO track and the screen follows it; any other track closes it.
 
 - **Left / Right** move between pages:
 

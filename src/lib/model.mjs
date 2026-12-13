@@ -230,8 +230,8 @@ export function createTrack() {
         mut: null,                                        /* Mutate layer (mutate.mjs), null = none */
         spice: 0, spiceSeed: 1, spiceEnd: 0, evoSeed: 1,   /* evoSeed: EVOL's variation (fresh each time it comes up from 0; saved) */
                      /* SPICE 0..100, its pattern, FOCUS (Shift: 0 anywhere .. 100 the loop's end) */
-        mutAmt: 0, mutSeed: 1,                            /* EVOL (Performance knob 7; was MUT): 0 = as written .. 100 wild (evolve.mjs) */
-        evolDrift: 0,                                     /* DRIFT (hold the EVOL pad + knob 7): 0 = the variation holds .. 100 always moving */
+        mutAmt: 0, mutSeed: 1,                            /* EVOL (Performance knob 5; was MUT): 0 = as written .. 100 wild (evolve.mjs) */
+        evolDrift: 0,                                     /* DRIFT (Performance, Shift + knob 5): 0 = the variation holds .. 100 always moving */
         follow: 0, harm: 0, fmode: 0,                     /* fmode: 0 SHIFT, 1 VOICE */
         frange: 0, fphrase: 0,                            /* FOLLOW: RNGE (+- semitones round its notes: 0 = no limit, 1..36), PHRS (PHRASES index) */
                                        /* FOLLOW the project's chord source; + its own interval (scale steps) */

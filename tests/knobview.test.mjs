@@ -89,12 +89,12 @@ test("Arp TUNE: how far it has moved this touch, and the first chord now", () =>
     assert.equal(describeKnob(2, { mode: 2, tuneMoved: 0, atuneNotes: [] }).value, "NO CHORDS");
 });
 
-test("Performance knobs: FOLLOW (1-4), EVOL, SPICE, LFO; Shift = the 8 CC knobs (not on a MOVE track: Move's own are Shift + Sample); a kit: no FOLLOW, HUM", () => {
+test("Performance knobs: FOLLOW (1-4), EVOL, SPICE, LFO; CC mode = the 8 CC knobs; a kit: no FOLLOW, HUM", () => {
     const roles = (o) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => knobRole(i, o));
     assert.deepEqual(roles({ held: false, mode: MODE_NOTES, perf: true }), ["harm", "frng", "fphr", "fmode", "mut", "spice", "ldep", "lrate"]);
     assert.deepEqual(roles({ held: false, mode: MODE_NOTES, perf: true, ccAll: true }), ["cc", "cc", "cc", "cc", "cc", "cc", "cc", "cc"]);
     assert.deepEqual(roles({ held: false, mode: MODE_NOTES, perf: true, shift: true }), ["harm", "frng", "fphr", "fmode", "drift", "sfocus", "lpol", "lsync"], "Shift: second jobs (EVOL: DRIFT, SPICE: where, LFO: polarity, LRATE: sync); not the CC knobs");
-    assert.deepEqual(roles({ held: false, mode: MODE_NOTES, perf: true, perfMove: true, ccAll: true }), ["mvol", null, null, null, null, null, null, null], "a MOVE track: Shift + knob 1 = its Move track's volume");
+    assert.deepEqual(roles({ held: true, mode: MODE_NOTES, ccAll: true }), ["ccstep", "ccstep", "ccstep", "ccstep", "ccstep", "ccstep", "ccstep", "ccstep"], "CC mode, a step held: its CC values");
 });
 
 test("Performance knobs 7-8: the track's LFO depth (bipolar) and rate (bars or seconds)", () => {
@@ -104,14 +104,6 @@ test("Performance knobs 7-8: the track's LFO depth (bipolar) and rate (bars or s
     assert.equal(describeKnob(7, { perf: true, mode: MODE_NOTES, lfo }).value, "1 BAR");
     assert.equal(describeKnob(7, { perf: true, mode: MODE_NOTES, lfo: { ...lfo, sync: 0 } }).value, "1S");
     assert.match(describeKnob(6, { perf: true, mode: MODE_NOTES, lfo: { ...lfo, on: 0 } }).scope, /OFF/);
-});
-
-test("a MOVE track's volume (Shift + knob 1): Move's own level in dB, read back", () => {
-    const d = (db) => describeKnob(0, { perf: true, mode: MODE_NOTES, perfMove: true, ccAll: true, moveTrack: 1, moveVolDb: db });
-    assert.equal(d(-6).value, "-6.0 DB"); assert.equal(d(-6).scope, "MOVE T2, ON MOVE");
-    assert.equal(d(0).value, "0.0 DB");
-    assert.equal(d(-80).value, "-INF");
-    assert.equal(d(null).value, "TURN", "Move didn't say");
 });
 
 test("Performance on a drum track: 1 ROLE (DRUM-type only), 2 HUM, 3 SHIZ, 4-6 empty, 7-8 LFO (the groove: its page)", () => {

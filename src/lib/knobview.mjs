@@ -90,11 +90,9 @@ const DRUM_PERF_SHIFT = ["trole", "hum", "sfocus", null, null, null, "lpol", "ls
 
 export function knobRole(i, { held, mode, perf, entry, perfMove, shift, ccAll, eucHit, drumPad, session, drumType, ccOff }) {
     const kit = mode === MODE_DRUM || !!drumType;        /* a drum track: Drum mode, or Track Type DRUM */
-    /* double-tapped Shift (latched), in every mode and view (user 2026-12-05): all 8
-     * knobs are the selected track's CC knobs; a MOVE track: knob 1 = its Move volume */
-    if (ccAll && !held) return perfMove ? (i === 0 ? "mvol" : null) : "cc";
-    /* CC mode, a step held (Move): the 8 CC knobs set that step's values (its lanes) */
-    if (ccAll && held && !perfMove) return "ccstep";
+    /* CC mode (Sample on a USB track), in every mode and view: all 8 knobs are the track's CC
+     * knobs; a step held (Move): they set that step's values (its lanes) */
+    if (ccAll) return held ? "ccstep" : "cc";
     if (session) return (shift ? SESSION_SHIFT : SESSION)[i] || null;   /* Session view: the song's macros and effects */
     if (mode === MODE_DRUM && eucHit && !perf) return i === 0 ? "dhvel" : null;   /* a Euclidean drum hit held: its velocity */
     if (mode === MODE_DRUM && drumPad && !held && !perf && i === 3) return "dnudge";   /* a drum pad held: knob 4 nudges its whole lane */
@@ -286,12 +284,6 @@ export function describeKnob(i, ctx) {
         const drift = l && LFO_DESTS[l.dest] === "DRIFT";   /* no shape or polarity */
         return { scope: "LFO " + (l ? LFO_DESTS[l.dest] + (drift ? "" : " " + LFO_SHORT[l.shape] + (l.uni ? " UNI" : "")) : "") + (on ? "" : "  (OFF)"), name: "LFO DEPTH",
             value: l ? (l.depth > 0 ? "+" : "") + l.depth + "%" : "", bar: { kind: "bi", frac: l ? l.depth / 100 : 0 } };
-    }
-    case "mvol": {                                        /* a MOVE track, Shift + knob 1: its volume on Move (read back from Move) */
-        const db = ctx.moveVolDb;
-        const v = ctx.moveTrack < 0 ? "MOVE T1-T4 ONLY" : db === null || db === undefined ? "TURN" : db <= -70 ? "-INF" : (db > 0 ? "+" : "") + db.toFixed(1) + " DB";
-        return { scope: "MOVE T" + ((ctx.moveTrack ?? -1) + 1) + ", ON MOVE", name: "TRACK VOLUME", value: v, short: db === null || db === undefined ? "VOL" : String(Math.round(db)),
-            bar: db === null || db === undefined ? null : { kind: "uni", frac: Math.max(0, Math.min(1, (db + 60) / 66)) } };
     }
     case "lpol": { const l = ctx.lfo, drift = l && LFO_DESTS[l.dest] === "DRIFT";
         return { scope: "LFO", name: "LFO POLARITY", value: drift ? "NONE" : l && l.uni ? "UNIPOLAR" : "BIPOLAR", sub: drift ? "DRIFT HAS NONE" : "LEFT BI, RIGHT UNI", bar: { kind: "uni", frac: l && l.uni && !drift ? 1 : 0 } }; }
