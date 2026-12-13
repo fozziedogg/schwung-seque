@@ -15,7 +15,7 @@
         " Drum.",
         "",
         "8 patterns a track,",
-        "64 projects."
+        "32 projects."
       ]
     },
     {
@@ -124,14 +124,14 @@
         " Note).",
         "",
         "Add your own gear",
-        "(and drum maps) in",
-        "devices.json beside",
-        "the projects:",
-        "/data/UserData/",
-        " schwung/seque/",
-        "",
-        "Format: see the",
-        "README."
+        "(up to 16) on the",
+        "browser page: open",
+        "move.local:7700,",
+        "Tool tab, while",
+        "seque is open.",
+        "From midi.guide or",
+        "by hand. Projects",
+        "are there too."
       ]
     }
   ]

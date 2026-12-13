@@ -208,7 +208,7 @@ The sound is saved with your project. It goes straight to Move's output, so Moon
 - **Capture** turns what a mode is playing (an arp, a Euclid rhythm, a Gen line, GEARS) into plain Notes steps.
 - **Shift + Record** captures the last full loop exactly as you heard it, with every live change written in, and the CC knob moves too (any mode but Drum).
 - **Patterns:** each track has 8, on the bottom pad row of Track Performance View. Switching is linked across tracks by default.
-- **Projects** (Shift + Step 1): up to 64 songs, saved automatically.
+- **Projects** (Shift + Step 1): up to 32 songs, saved automatically. Also on seque's browser page: open **move.local:7700** on a computer while seque is running, **Tool** tab, to open, rename, reorder or delete them. The page's **Devices** tab is where you add your own gear (up to 16, straight from midi.guide's charts) for the CC knobs.
 - **Undo / Shift + Undo:** undo and redo almost anything.
 
 ## Settings and help

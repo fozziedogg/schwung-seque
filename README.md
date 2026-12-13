@@ -61,11 +61,32 @@ Needs Schwung 1.9.4 or newer.
 
 Open it from Schwung's Tools menu. Projects are saved in `/data/UserData/schwung/seque/`.
 
+## The browser page
+
+While seque is open, its own page is in Schwung's **Tool** tab: open **http://move.local:7700** on
+a computer or phone on the same network as the Move.
+
+- **Projects**: the list in the Move's order (the open one marked). Open, rename, duplicate (the
+  open one), delete (click twice; not the open one), reorder (↑ / ↓), and new with a name. Up to
+  32 projects. Changes on the Move show on the page, and the page's show on the Move.
+- **Devices**: your gear's profiles (below), up to 16. **Add from midi.guide** searches
+  [midi.guide](https://midi.guide)'s charts (CC BY-SA 4.0; the browser fetches them from GitHub,
+  so the computer needs the internet, the Move doesn't) and turns one into a profile: every CC
+  parameter named (a 14-character name, a 4-letter knob name), choices and ranges where the chart
+  gives them, its section on the chart, and 8 starting knobs (cutoff, resonance, envelopes first).
+  A chart's **sections** come first, ticked: sections that share CCs are alternatives (an S-4's
+  DISC / TAPE / POLY, a Syntakt's machines and its FX track), so a profile takes one of them; make
+  another profile from the same chart for the others (S4 DISC, S4 TAPE). A row the chart puts on
+  a channel ("Channel 16": the S-4's MIX) keeps it. **New device** starts one by hand. Edit names, CCs, channels, values and the 8 knobs, then **Save to seque**: it's
+  written to `devices.json` at once, and tracks on that device take its new names. Delete (click
+  twice) puts tracks on it back on GENERIC.
+
 ## Your gear: `devices.json`
 
 seque comes with two device profiles: **GENERIC** (plain CC numbers) and **MOONO** (its built-in
-synth, by name). Add your own gear in a
-`devices.json` beside the projects, `/data/UserData/schwung/seque/devices.json`:
+synth, by name). Your own gear lives in `devices.json` beside the projects,
+`/data/UserData/schwung/seque/devices.json`. The browser page (above) writes it; you can also
+write it yourself:
 
 ```json
 {
@@ -98,12 +119,23 @@ synth, by name). Add your own gear in a
   Type KIT on this device gets its 16 pads laid out in this order, named on screen.
 - Optional `"on": "move"`: the device lives in a Move track's slot (a Schwung synth), so it's
   offered for MOVE tracks. Without it, it's USB gear, offered for USB tracks.
+- Optional values, as the last item of a parameter (after the CC, or the channel): what its
+  values mean, shown on the knob screen instead of 0-127.
+  - `{"bi": true}`: centred, shown -64 … +63.
+  - `{"min": -24, "max": 24, "unit": "ST"}`: a range, shown in the device's numbers.
+  - `{"opts": ["SAW", "SQR", "TRI"]}`: choices (up to 32, 8 characters each), the knob steps one at
+    a time; add `"at": [0, 32, 64]` for the CC value of each (from the device's chart), else even
+    shares.
+  - `"def": 100` (with any of these, or alone): where a new knob starts.
+  - `"sec": "FILTER"` (with any of these, or alone): its section on the device's chart; the
+    browser page groups the parameters by it.
 - Optional `"id"`: what projects remember (default: the name in lower case). Keep it the same if
   you rename a device.
-- Up to 32 devices and 128 parameters each. Entries that don't make sense are skipped.
+- Up to 16 devices and 128 parameters each. Entries that don't make sense are skipped.
 
 Check a file on a computer with `node scripts/devices.mjs devices.json` (it lists what seque
-will use and what it skips), copy it to the Move, e.g.
+will use and what it skips), copy it to the Move (a deploy copies `devices/devices.json` only to a
+Move that has none, so it never overwrites the page's edits), e.g.
 `scp devices.json ableton@move.local:/data/UserData/schwung/seque/`, and reopen seque. Pick the
 device in Track settings (Shift + Note/Session) > Device.
 

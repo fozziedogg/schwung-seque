@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>seque</title>
+<!--
+  seque's browser page: Schwung's Tool tab (move.local:7700) shows it while seque is open.
+  It reads seque's snapshot (the DSP's "state"; fields arrive as overtake_dsp:<name>, each a
+  string, lists as JSON text) and sends commands as overtake_dsp:web ({ op, seq, ... } as JSON).
+  seque says how each one went in "done" ({ seq, ok, text }). See src/lib/web.mjs, src/dsp/web.c.
+  The build puts src/lib/midiguide.mjs in where it says //@include.
+-->
+<style>
+  :root { color-scheme: light dark; --fg: #111; --dim: #6b6b6b; --bg: #fff; --row: #f4f4f4; --line: #ccc; --accent: #1a6fd1; --warn: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --dim: #9a9a9a; --bg: #161616; --row: #222; --line: #3a3a3a; --accent: #6aa8ff; --warn: #ff7a6b; } }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.4 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 1em; max-width: 60em; }
+  h1 { font-size: 1.3em; margin: 0 0 .4em; display: flex; gap: 1em; align-items: baseline; }
+  h2 { font-size: 1.05em; margin: 1em 0 .5em; display: flex; justify-content: space-between; align-items: baseline; }
+  h2 small, .dim { color: var(--dim); font-weight: normal; }
+  .tabs button { font-size: .85em; }
+  .tabs button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  ol { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: .4em; padding: .35em .5em; border-radius: 6px; background: var(--row); margin-bottom: .3em; flex-wrap: wrap; }
+  li.open { outline: 2px solid var(--accent); }
+  .num { color: var(--dim); width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+  .name { flex: 1; font-family: ui-monospace, Menlo, monospace; letter-spacing: .04em; min-width: 6em; }
+  .tag { color: var(--accent); font-size: .78em; font-weight: 600; }
+  .tag.grey { color: var(--dim); }
+  button { font: inherit; font-size: .9em; padding: .25em .6em; border: 1px solid var(--line); color: var(--fg); background: var(--bg); border-radius: 5px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .35; cursor: default; }
+  button.primary { border-color: var(--accent); color: var(--accent); }
+  button.danger { border-color: var(--warn); color: var(--warn); }
+  input, select { font: inherit; font-size: .9em; padding: .2em .35em; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
+  input.mono, .mono { font-family: ui-monospace, Menlo, monospace; letter-spacing: .03em; }
+  input.up { text-transform: uppercase; }
+  .row { display: flex; gap: .5em; margin: .6em 0; align-items: center; flex-wrap: wrap; }
+  .status { color: var(--dim); min-height: 1.4em; margin: .6em 0; }
+  .status.err { color: var(--warn); }
+  .panel { border: 1px solid var(--line); border-radius: 8px; padding: .7em .9em; margin: .8em 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-weight: 600; font-size: .8em; color: var(--dim); padding: .2em .25em; }
+  td { padding: .15em .25em; vertical-align: top; }
+  tr.sec td { padding-top: .7em; font-weight: 600; font-size: .85em; color: var(--accent); letter-spacing: .05em; }
+  td input.w4 { width: 4.2em; } td input.w14 { width: 11em; } td input.w3 { width: 3.6em; } td input.wide { width: 14em; }
+  .picks { max-height: 18em; overflow: auto; margin-top: .4em; }
+  .picks div { padding: .2em .4em; cursor: pointer; border-radius: 4px; }
+  .picks div:hover { background: var(--row); }
+  .knobs select { width: 6.2em; }
+  #mgseclist label { display: block; padding: .15em .3em; }
+  #mgseclist .clashes { color: var(--dim); font-size: .82em; }
+  #mgseclist label.bad { color: var(--warn); }
+  .hidden { display: none; }
+  .note { font-size: .82em; color: var(--dim); }
+</style>
+</head>
+<body>
+<h1>seque <span class="tabs"><button id="tabP" class="on">Projects</button> <button id="tabD">Devices</button></span></h1>
+<div id="conn" class="dim">Waiting for seque…</div>
+
+<!-- ======== Projects ======== -->
+<section id="secP">
+  <h2>Projects <small id="pcount"></small></h2>
+  <ol id="plist"></ol>
+  <div class="row">
+    <input class="mono up" id="newname" placeholder="NEW NAME" maxlength="12" autocomplete="off">
+    <button class="primary" id="new">New project</button>
+  </div>
+</section>
+
+<!-- ======== Devices ======== -->
+<section id="secD" class="hidden">
+  <h2>Your devices <small id="dcount"></small></h2>
+  <ol id="dlist"></ol>
+  <div class="row">
+    <button class="primary" id="addmg">Add from midi.guide</button>
+    <button id="addblank">New device</button>
+  </div>
+
+  <div id="mg" class="panel hidden">
+    <div class="row"><b>midi.guide</b> <input id="mgq" placeholder="Search maker or model" autocomplete="off" style="flex:1"> <button id="mgclose">Close</button></div>
+    <div class="note">Charts from <a href="https://midi.guide" target="_blank" rel="noopener">midi.guide</a> (CC BY-SA 4.0), loaded by this browser from GitHub. Check a device's chart before you rely on it.</div>
+    <div id="mgpicks" class="picks"></div>
+    <div id="mgsec" class="hidden">
+      <div class="row"><b id="mgsectitle"></b> <button id="mgback">Another device</button></div>
+      <div class="note">Tick the sections for this profile. Sections that share CCs are alternatives (engines, machines, the FX track): one of them per profile. Make another profile from the same chart for the others.</div>
+      <div id="mgseclist" class="picks"></div>
+      <div id="mgclash" class="status err"></div>
+      <div class="row">
+        <label>Name <input class="mono up" id="mgname" maxlength="12" size="13"></label>
+        <button class="primary" id="mgmake">Make profile</button>
+        <span class="note" id="mgcount"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="ed" class="panel hidden">
+    <div class="row">
+      <b id="edtitle">Device</b>
+      <label>Name <input class="mono up" id="edname" maxlength="12" size="13"></label>
+      <label>On <select id="edon"><option value="usb">USB / MIDI gear</option><option value="move">a Move track's slot (Schwung synth)</option></select></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="edsave">Save to seque</button>
+      <button id="edcancel">Cancel</button>
+      <button id="edreplace" class="danger hidden">Replace the one you have</button>
+    </div>
+    <div class="row knobs" id="edknobs"></div>
+    <div class="note">The 8 knobs a track starts on. Values: <i>bipolar</i> shows −64…+63; <i>range</i> shows the device's numbers (e.g. −24…+24 ST); <i>choices</i> step one at a time and show their names; <i>at</i> = the CC value of each choice (blank: even shares). Default: where a new knob starts.</div>
+    <table>
+      <thead><tr><th>Short</th><th>Name</th><th>CC</th><th>Ch</th><th>Values</th><th></th><th>Default</th><th>Section</th><th></th></tr></thead>
+      <tbody id="edrows"></tbody>
+    </table>
+    <div class="row">
+      <button id="edadd">+ Parameter</button>
+      <span class="note" id="edinfo"></span>
+    </div>
+  </div>
+</section>
+
+<div id="status" class="status"></div>
+
+<script src="/static/schwung-remote-api.js"></script>
+<script>
+  /* midi.guide's CSVs -> seque devices (src/lib/midiguide.mjs, put in here by the build) */
+  const MG = (() => {
+//@include midiguide.mjs
+    return { MG_TREE, midiguideIndex, midiguideUrl, midiguideDevice, midiguideSections, sectionClashes, profileName };
+  })();
+</script>
+<script>
+  const P = "overtake_dsp:";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
+  /* seque's names (src/lib/projects.mjs): these characters, 12 at most */
+  const NAME_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", NAME_MAX = 12;
+  const cleanName = (s) => String(s).toUpperCase().split("").filter((c) => NAME_CHARS.includes(c)).join("").slice(0, NAME_MAX);
+  /* devices.json's text (src/lib/devices.mjs): printable ASCII, capitals */
+  const cleanText = (s, n) => String(s).toUpperCase().replace(/[^ -~]/g, "").slice(0, n);
+
+  let seq = 0;
+  let projects = [], cur = 0, pmax = 32, editing = 0, armed = "", armedTimer = null;
+  let devs = [], dmax = 16, dev = null, draft = null;
+  const pending = new Map();                       /* seq -> { what, then } */
+
+  function send(op, fields, what, then) {
+    seq++;
+    pending.set(seq, { what, then });
+    schwungRemote.setParam(P + "web", JSON.stringify(Object.assign({ op, seq }, fields || {})));
+    if (what) say(what + "…");
+  }
+  function say(text, err) { const s = $("status"); s.textContent = text; s.className = "status" + (err ? " err" : ""); }
+  function btn(label, fn, cls, disabled) { const b = el("button", { textContent: label, className: cls || "", disabled: !!disabled }); b.addEventListener("click", fn); return b; }
+  function arm(key) { armed = key; clearTimeout(armedTimer); armedTimer = setTimeout(() => { armed = ""; renderAll(); }, 3000); renderAll(); }
+  function setTab(t) {
+    $("secP").classList.toggle("hidden", t !== "P"); $("secD").classList.toggle("hidden", t !== "D");
+    $("tabP").classList.toggle("on", t === "P"); $("tabD").classList.toggle("on", t === "D");
+  }
+  $("tabP").onclick = () => setTab("P"); $("tabD").onclick = () => setTab("D");
+  function renderAll() { if (!editing) renderProjects(); renderDevices(); }
+
+  /* ---------------- Projects ---------------- */
+  function renderProjects() {
+    const ol = $("plist");
+    ol.textContent = "";
+    $("pcount").textContent = projects.length + " / " + pmax;
+    $("new").disabled = projects.length >= pmax;
+    projects.forEach((p, i) => {
+      const li = el("li", { className: p.id === cur ? "open" : "" }, el("span", { className: "num", textContent: i + 1 }));
+      if (editing === p.id) {
+        const inp = el("input", { className: "mono up", value: p.name, maxLength: NAME_MAX });
+        inp.addEventListener("input", () => { const c = cleanName(inp.value); if (c !== inp.value) inp.value = c; });
+        const done = () => { const n = cleanName(inp.value).trim(); editing = 0; if (n && n !== p.name) send("rename", { id: p.id, name: n }, "Renaming to " + n); renderProjects(); };
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); if (e.key === "Escape") { editing = 0; renderProjects(); } });
+        li.append(inp, btn("Save", done, "primary"), btn("Cancel", () => { editing = 0; renderProjects(); }));
+        setTimeout(() => { inp.focus(); inp.select(); }, 0);
+      } else {
+        li.append(el("span", { className: "name", textContent: p.name }));
+        if (p.id === cur) li.append(el("span", { className: "tag", textContent: "OPEN" }));
+        else li.append(btn("Open", () => send("open", { id: p.id }, "Opening " + p.name), "primary"));
+        li.append(btn("Rename", () => { editing = p.id; renderProjects(); }));
+        if (p.id === cur) li.append(btn("Duplicate", () => send("dup", { id: p.id }, "Duplicating " + p.name), "", projects.length >= pmax));
+        else li.append(btn(armed === "p" + p.id ? "Delete?" : "Delete", () => {
+          if (armed !== "p" + p.id) return arm("p" + p.id);
+          armed = ""; send("delete", { id: p.id }, "Deleting " + p.name);
+        }, "danger"));
+        li.append(btn("↑", () => send("move", { id: p.id, to: i - 1 }), "", i === 0),
+                  btn("↓", () => send("move", { id: p.id, to: i + 1 }), "", i === projects.length - 1));
+      }
+      ol.append(li);
+    });
+  }
+  $("newname").addEventListener("input", (e) => { const c = cleanName(e.target.value); if (c !== e.target.value) e.target.value = c; });
+  $("new").addEventListener("click", () => {
+    const n = cleanName($("newname").value).trim();
+    send("new", { name: n }, "Making " + (n || "a new project"));
+    $("newname").value = "";
+  });
+  $("newname").addEventListener("keydown", (e) => { if (e.key === "Enter") $("new").click(); });
+
+  /* ---------------- Devices: the list ---------------- */
+  function renderDevices() {
+    const ol = $("dlist");
+    ol.textContent = "";
+    $("dcount").textContent = devs.length + " / " + dmax;
+    $("addmg").disabled = $("addblank").disabled = devs.length >= dmax;
+    if (!devs.length) ol.append(el("li", {}, el("span", { className: "dim", textContent: "None yet. MOONO and GENERIC are always there." })));
+    devs.forEach((d, i) => {
+      const li = el("li", { className: draft && draft.editId === d.id ? "open" : "" },
+        el("span", { className: "num", textContent: i + 1 }),
+        el("span", { className: "name", textContent: d.name }),
+        el("span", { className: "tag grey", textContent: (d.on === "move" ? "MOVE SLOT" : "USB") + " · " + d.n + " params" }));
+      if (d.used) li.append(el("span", { className: "tag", textContent: "IN USE" }));
+      li.append(btn("Edit", () => send("devget", { id: d.id }, "", () => openEditor(dev, d.id)), "primary"));
+      li.append(btn(armed === "d" + d.id ? (d.used ? "Delete? (tracks use it)" : "Delete?") : "Delete", () => {
+        if (armed !== "d" + d.id) return arm("d" + d.id);
+        armed = ""; send("devdel", { id: d.id }, "Deleting " + d.name, () => { if (draft && draft.editId === d.id) closeEditor(); });
+      }, "danger"));
+      li.append(btn("↑", () => send("devmove", { id: d.id, to: i - 1 }), "", i === 0),
+                btn("↓", () => send("devmove", { id: d.id, to: i + 1 }), "", i === devs.length - 1));
+      ol.append(li);
+    });
+  }
+
+  /* ---------------- Devices: midi.guide ---------------- */
+  let mgIndex = null;
+  $("addmg").onclick = async () => {
+    $("mg").classList.remove("hidden");
+    if (mgChart) return showSections();                 /* the last chart: another profile from it */
+    showList();
+    if (mgIndex) return renderPicks();
+    $("mgpicks").textContent = "Loading the list from GitHub…";
+    try {
+      const cached = sessionStorage.getItem("mgIndex");
+      mgIndex = cached ? JSON.parse(cached) : MG.midiguideIndex(await (await fetch(MG.MG_TREE)).json());
+      if (!mgIndex.length) throw new Error("empty");
+      sessionStorage.setItem("mgIndex", JSON.stringify(mgIndex));
+      renderPicks();
+    } catch (_e) { mgIndex = null; $("mgpicks").textContent = "Couldn't load midi.guide's list. This computer needs the internet (GitHub also limits how often it's asked: try again in a while)."; }
+  };
+  $("mgclose").onclick = () => $("mg").classList.add("hidden");
+  $("mgq").addEventListener("input", () => renderPicks());
+  function renderPicks() {
+    if (!mgIndex) return;
+    const q = $("mgq").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = mgIndex.filter((m) => q.every((w) => (m.maker + " " + m.model).toLowerCase().includes(w)));
+    const box = $("mgpicks"); box.textContent = "";
+    for (const m of hits.slice(0, 80)) {
+      const row = el("div", {}, el("b", { textContent: m.maker }), " " + m.model);
+      row.onclick = () => pickMg(m);
+      box.append(row);
+    }
+    if (hits.length > 80) box.append(el("div", { className: "dim", textContent: "… " + (hits.length - 80) + " more: search to narrow it" }));
+    if (!hits.length) box.append(el("div", { className: "dim", textContent: "Nothing matches." }));
+  }
+  /* the chart picked: { m, text, info (its sections), picked, named (typed a name) } */
+  let mgChart = null;
+  function showList() { $("mgsec").classList.add("hidden"); $("mgpicks").classList.remove("hidden"); $("mgq").parentElement.classList.remove("hidden"); $("mgq").focus(); }
+  $("mgback").onclick = () => { mgChart = null; showList(); renderPicks(); };
+  async function pickMg(m) {
+    say("Loading " + m.maker + " " + m.model + "…");
+    try {
+      const r = await fetch(MG.midiguideUrl(m.path));
+      if (!r.ok) throw new Error(String(r.status));
+      const text = await r.text(), info = MG.midiguideSections(text);
+      if (!info.sections.length) return say(m.model + ": no CC parameters in its chart.", true);
+      mgChart = { m, text, info, picked: info.pick.slice(), named: false };
+      say("");
+      showSections();
+    } catch (_e) { say("Couldn't load " + m.model + " from midi.guide.", true); }
+  }
+  function showSections() {
+    const c = mgChart;
+    $("mgpicks").classList.add("hidden"); $("mgq").parentElement.classList.add("hidden"); $("mgsec").classList.remove("hidden");
+    $("mgsectitle").textContent = c.m.maker + " " + c.m.model;
+    if (!c.named) $("mgname").value = MG.profileName(c.info, c.picked);
+    renderSections();
+  }
+  function renderSections() {
+    const c = mgChart, box = $("mgseclist"), bad = MG.sectionClashes(c.info, c.picked), badSet = new Set(bad.flat());
+    box.textContent = "";
+    for (const sct of c.info.sections) {
+      const cb = el("input", { type: "checkbox", checked: c.picked.includes(sct.name) });
+      cb.addEventListener("change", () => {
+        c.picked = cb.checked ? c.info.sections.map((x) => x.name).filter((n) => n === sct.name || c.picked.includes(n)) : c.picked.filter((n) => n !== sct.name);
+        if (!c.named) $("mgname").value = MG.profileName(c.info, c.picked);
+        renderSections();
+      });
+      const alt = sct.clash.length ? " · shares CCs with " + (sct.clash.length > 3 ? sct.clash.slice(0, 3).join(", ") + " +" + (sct.clash.length - 3) : sct.clash.join(", ")) : "";
+      box.append(el("label", { className: badSet.has(sct.name) ? "bad" : "" }, cb, " " + sct.name + " ", el("span", { className: "dim", textContent: "(" + sct.n + ")" }), el("span", { className: "clashes", textContent: alt })));
+    }
+    $("mgclash").textContent = bad.length ? "Ticked together but sharing CCs: " + bad.map((x) => x.join(" + ")).join(", ") + ". Untick one of each." : "";
+    const n = c.picked.reduce((t, name) => t + c.info.sections.find((x) => x.name === name).n, 0);
+    $("mgcount").textContent = n + " parameters" + (n > 128 ? " (seque keeps 128: untick some)" : "");
+    $("mgmake").disabled = !!bad.length || !c.picked.length;
+  }
+  $("mgname").addEventListener("input", () => { if (mgChart) mgChart.named = true; $("mgname").value = cleanText($("mgname").value, 12); });
+  $("mgmake").onclick = () => {
+    const c = mgChart, name = cleanText($("mgname").value, 12).trim() || MG.profileName(c.info, c.picked);
+    const got = MG.midiguideDevice(c.text, { sections: c.picked, name, manufacturer: c.m.maker, device: c.m.model });
+    if (!got.device.params.length) return say("Nothing to make: tick a section.", true);
+    $("mg").classList.add("hidden");
+    c.named = false;
+    openEditor(got.device, "");
+    const chans = got.device.params.filter((p) => typeof p[3] === "number").length;
+    say(name + ": " + got.device.params.length + " parameters" + (chans ? " (" + chans + " on their own channel)" : "") + ". Check the names and knobs, then Save. Add from midi.guide again for another profile from this chart.");
+  };
+  $("addblank").onclick = () => openEditor({ name: "MY SYNTH", id: "", params: [["CUT", "CUTOFF", 74], ["RES", "RESONANCE", 71]], knobs: ["CUT", "RES"] }, "");
+
+  /* ---------------- Devices: the editor ----------------
+     draft: { editId ("" = new), id, name, on, rows: [{ short, name, cc, ch, kind, min, max, unit, opts, at, def }], knobs[8], drums } */
+  function openEditor(entry, editId) {
+    if (!entry) return say("Couldn't open it.", true);
+    const rows = (entry.params || []).map((x) => {
+      const spec = x[3] && typeof x[3] === "object" ? x[3] : x[4] && typeof x[4] === "object" ? x[4] : {};
+      const ch = x.length > 3 && typeof x[3] === "number" ? x[3] : "";
+      const kind = spec.opts ? "opts" : spec.min !== undefined ? "range" : spec.bi ? "bi" : "plain";
+      return { short: x[0], name: x[1], cc: x[2], ch, kind, min: spec.min ?? "", max: spec.max ?? "", unit: spec.unit || "",
+               opts: (spec.opts || []).join(", "), at: (spec.at || []).join(", "), def: spec.def ?? "", sec: spec.sec || "" };
+    });
+    draft = { editId, id: entry.id || "", name: entry.name || "", on: entry.on || "usb", rows, knobs: (entry.knobs || []).slice(0, 8), drums: entry.drums || null };
+    $("ed").classList.remove("hidden"); $("edreplace").classList.add("hidden");
+    $("edtitle").textContent = editId ? "Edit" : "New device";
+    $("edname").value = draft.name; $("edon").value = draft.on;
+    renderEditor(); renderDevices();
+    $("ed").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function closeEditor() { draft = null; $("ed").classList.add("hidden"); renderDevices(); }
+  $("edcancel").onclick = () => { closeEditor(); say(""); };
+  $("edname").addEventListener("input", () => { draft.name = cleanText($("edname").value, 12); });
+  $("edon").addEventListener("change", () => { draft.on = $("edon").value; });
+  $("edadd").onclick = () => {
+    if (draft.rows.length >= 128) return say("128 parameters at most.", true);
+    const used = new Set(draft.rows.map((r) => Number(r.cc)));
+    let cc = 1; while (used.has(cc) && cc < 127) cc++;
+    const last = draft.rows[draft.rows.length - 1];
+    draft.rows.push({ short: "P" + (draft.rows.length + 1), name: "PARAM " + (draft.rows.length + 1), cc, ch: "", kind: "plain", min: "", max: "", unit: "", opts: "", at: "", def: "", sec: last ? last.sec : "" });
+    renderEditor();
+  };
+
+  function inp(row, key, cls, max, up) {
+    const i = el("input", { className: cls, value: row[key], maxLength: max || 40 });
+    i.addEventListener("input", () => { row[key] = up ? cleanText(i.value, max) : i.value; if (key === "short") renderKnobs(); });
+    return i;
+  }
+  /* a row's section: typing it regroups when you leave the box */
+  function secInput(r) {
+    const i = el("input", { className: "mono up", value: r.sec, maxLength: 24, size: 9 });
+    i.addEventListener("input", () => { r.sec = cleanText(i.value, 24); });
+    i.addEventListener("change", () => renderEditor());
+    return i;
+  }
+  function renderEditor() {
+    const tb = $("edrows"); tb.textContent = "";
+    const anySec = draft.rows.some((r) => r.sec);
+    draft.rows.forEach((r, i) => {
+      if (anySec && (i === 0 || r.sec !== draft.rows[i - 1].sec))     /* the chart's sections as headings */
+        tb.append(el("tr", { className: "sec" }, el("td", { colSpan: 9, textContent: r.sec || "(no section)" })));
+      const kind = el("select", {}, ...[["plain", "plain"], ["bi", "bipolar"], ["range", "range"], ["opts", "choices"]].map(([v, t]) => el("option", { value: v, textContent: t, selected: r.kind === v })));
+      kind.addEventListener("change", () => { r.kind = kind.value; renderEditor(); });
+      const detail = el("td");
+      if (r.kind === "range") detail.append(inp(r, "min", "w3", 8), " … ", inp(r, "max", "w3", 8), " ", inp(r, "unit", "w3 mono up", 4, true));
+      if (r.kind === "opts") detail.append(inp(r, "opts", "wide mono up", 400), el("br"), el("span", { className: "note", textContent: "at " }), inp(r, "at", "wide mono", 200));
+      tb.append(el("tr", {},
+        el("td", {}, inp(r, "short", "w4 mono up", 4, true)),
+        el("td", {}, inp(r, "name", "w14 mono up", 14, true)),
+        el("td", {}, inp(r, "cc", "w3", 3)),
+        el("td", {}, inp(r, "ch", "w3", 2)),
+        el("td", {}, kind), detail,
+        el("td", {}, inp(r, "def", "w3", 3)),
+        el("td", {}, secInput(r)),
+        el("td", {}, btn("✕", () => { draft.rows.splice(i, 1); renderEditor(); }))));
+    });
+    renderKnobs();
+    $("edinfo").textContent = draft.rows.length + " parameters" + (draft.drums && draft.drums.length ? " · " + draft.drums.length + " drum names kept" : "") + ". Ch blank = the track's channel.";
+  }
+  function renderKnobs() {
+    const box = $("edknobs"); box.textContent = "";
+    const shorts = [...new Set(draft.rows.map((r) => r.short).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    box.append(el("b", { textContent: "Knobs" }));
+    for (let k = 0; k < 8; k++) {
+      const s = el("select", { title: "Knob " + (k + 1) }, el("option", { value: "", textContent: "—" }), ...shorts.map((x) => el("option", { value: x, textContent: x, selected: draft.knobs[k] === x })));
+      s.addEventListener("change", () => { draft.knobs[k] = s.value; });
+      box.append(el("span", { className: "dim", textContent: k + 1 }), s);
+    }
+  }
+
+  /* draft -> devices.json's entry, or why not (seque checks it again: src/lib/devices.mjs validDevice) */
+  function draftEntry() {
+    const name = cleanText(draft.name, 12).trim();
+    if (!name) return { err: "It needs a name." };
+    const params = [], shorts = new Set(), keys = new Set();
+    const num = (v) => (String(v).trim() === "" ? NaN : Number(v));
+    for (const [i, r] of draft.rows.entries()) {
+      const where = "Row " + (i + 1) + " (" + (r.short || "?") + "): ";
+      const short = cleanText(r.short, 4).trim(), pname = cleanText(r.name, 14).trim(), cc = num(r.cc), ch = String(r.ch).trim() === "" ? 0 : num(r.ch);
+      if (!short || !pname) return { err: where + "it needs a short name and a name." };
+      if (!Number.isInteger(cc) || cc < 0 || cc > 127) return { err: where + "CC is 0-127." };
+      if (!Number.isInteger(ch) || ch < 0 || ch > 16) return { err: where + "channel is 1-16, or blank for the track's." };
+      if (shorts.has(short)) return { err: where + "another parameter is called " + short + "." };
+      const key = cc + "/" + ch;
+      if (keys.has(key)) return { err: where + "another parameter is on CC " + cc + (ch ? " ch " + ch : "") + "." };
+      shorts.add(short); keys.add(key);
+      const v = {}, def = num(r.def);
+      if (r.kind === "bi") v.bi = true;
+      if (r.kind === "range") {
+        const min = num(r.min), max = num(r.max);
+        if (!(min < max)) return { err: where + "a range needs min below max." };
+        v.min = min; v.max = max;
+        const unit = cleanText(r.unit, 4).trim(); if (unit) v.unit = unit;
+      }
+      if (r.kind === "opts") {
+        const opts = String(r.opts).split(",").map((o) => cleanText(o.trim(), 8).trim()).filter(Boolean);
+        if (opts.length < 2 || opts.length > 32) return { err: where + "choices: 2 to 32, separated by commas (8 characters each)." };
+        v.opts = opts;
+        if (String(r.at).trim()) {
+          const at = String(r.at).split(",").map((a) => num(a));
+          if (at.length !== opts.length || !at.every((a, k) => Number.isInteger(a) && a >= 0 && a <= 127 && (!k || a > at[k - 1])))
+            return { err: where + "'at' needs one CC value per choice, climbing (or leave it blank)." };
+          v.at = at;
+        }
+      }
+      if (String(r.def).trim() !== "") { if (!Number.isInteger(def) || def < 0 || def > 127) return { err: where + "default is 0-127." }; v.def = def; }
+      if (String(r.sec || "").trim()) v.sec = cleanText(r.sec, 24).trim();
+      const row = [short, pname, cc];
+      if (ch) row.push(ch);
+      if (Object.keys(v).length) row.push(v);
+      params.push(row);
+    }
+    if (!params.length && !(draft.drums && draft.drums.length)) return { err: "It needs at least one parameter." };
+    const e = { name, params, knobs: draft.knobs.filter((k) => k && shorts.has(k)) };
+    if (draft.id) e.id = draft.id;
+    if (draft.on === "move") e.on = "move";
+    if (draft.drums && draft.drums.length) e.drums = draft.drums;
+    return { entry: e };
+  }
+  function save(replace) {
+    const r = draftEntry();
+    if (r.err) return say(r.err, true);
+    if (JSON.stringify(r.entry).length > 30000) return say("That's too big to send: fewer parameters or shorter choices.", true);
+    const f = { dev: r.entry };
+    if (draft.editId) f.id = draft.editId; else if (replace) f.replace = true;
+    send("devput", f, "Saving " + r.entry.name, (d) => {
+      if (d.ok) { closeEditor(); say("Saved. On the Move it's in a track's Device list."); }
+      else if (/^YOU HAVE IT ALREADY/.test(d.text)) $("edreplace").classList.remove("hidden");
+    });
+  }
+  $("edsave").onclick = () => save(false);
+  $("edreplace").onclick = () => save(true);
+
+  /* ---------------- from seque ---------------- */
+  schwungRemote.onParamChange((params) => {
+    const get = (k) => params[P + k];
+    if (get("app") === undefined) return;
+    $("conn").textContent = "";
+    const json = (k, keep) => { try { const v = get(k); return v === undefined ? keep : JSON.parse(v); } catch (_e) { return keep; } };
+    projects = json("projects", projects);
+    devs = json("devs", devs);
+    if (get("cur") !== undefined) cur = Number(get("cur"));
+    if (get("pmax") !== undefined) pmax = Number(get("pmax"));
+    if (get("dmax") !== undefined) dmax = Number(get("dmax"));
+    if (get("dev") !== undefined) dev = get("dev") ? json("dev", null) : null;
+    const d = json("done", null);
+    if (d && pending.has(d.seq)) {
+      const p = pending.get(d.seq); pending.delete(d.seq);
+      if (!d.ok) say("Couldn't: " + String(d.text).toLowerCase(), true);
+      else if (p.what) say("Done.");
+      if (p.then) p.then(d);
+    }
+    renderAll();
+  });
+</script>
+</body>
+</html>

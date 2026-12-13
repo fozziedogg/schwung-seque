@@ -26,7 +26,7 @@ import { createMenu } from "./lib/menu.mjs";
 import { rootShift, shiftTrackNotes } from "./lib/keyshift.mjs";
 import { SAVE_DIR } from "./lib/store.mjs";
 import { BUILTIN_GROOVES, GROOVE_FILE, grooveList, grooveCommands, SWING_GROOVE } from "./lib/groove.mjs";
-import { createProjects, nameTurn, NAME_MAX } from "./lib/projects.mjs";
+import { createProjects, nameTurn, NAME_MAX, PROJECTS_NEW_MAX } from "./lib/projects.mjs";
 import {
     describeKnob, knobRoleOf, knobLabel, knobValueLabel, knobRole, knobLedColor, KNOB_WHITE, isDrumTrack, evolOk, spiceOk, EVOL_NOT, SPICE_NOT, MODE_KNOB_HUE, MODE_CHORDS, MODE_SHORT,
     MODE_NOTES, MODE_ARP, MODE_EUCLID, MODE_GEN, MODE_POLY, MODE_DRUM,
@@ -44,7 +44,9 @@ import { BOOLS, PLAY_MODES, voicePattern, EUC_MAX_STEPS, EUC_VOICE_DEFAULTS, cop
 import { generateLine, GEN_DEFAULTS, GEN_LIMITS, GEN_LINE_DEFAULTS } from "./lib/generate.mjs";
 import { playedStep } from "./lib/mutate.mjs";
 import { moveTrackOf, moveOwn, OUT_CHOICES, outChoice, trackType, typeChoices, deviceChoices, deviceLabels, deviceShown, deviceChoice } from "./lib/outputs.mjs";
-import { DEVICES, deviceOf, paramOf, deviceSlots, stepParam, DEVICE_FILE, deviceList, setDevices, drumName } from "./lib/devices.mjs";
+import { webState, webCommand, WEB_EVERY, WEB_RESEND_MS } from "./lib/web.mjs";
+import { DEVICES, deviceOf, paramOf, ccTurn, ccIsChoice, deviceSlots, stepParam, DEVICE_FILE, DEVICE_MAX, deviceList, setDevices, drumName } from "./lib/devices.mjs";
+import { libRead, libText, libPut, libRemove, libMove } from "./lib/devlib.mjs";
 import { LFO_SHAPES, LFO_DESTS, LFO_SYNC_RATES, LFO_FREE_RATES, lfoArgs, lfoDefaults, lfoShape } from "./lib/lfo.mjs";
 import { polyCleared, polyCycle, polyEvents, POLY_DIV_MAX, polyStepVel, POLY_DEFAULTS, polyEvolved } from "./lib/poly.mjs";
 const POLY_DEFAULTS_VEL = POLY_DEFAULTS.vel;
@@ -135,6 +137,8 @@ function ccRecEnd() {
     const put = (m) => { tracks[t].motion = clonePattern(m); sendMotionCc(t); sendMotion(t); markDirty(); needsDraw = true; };
     history.custom(() => put(before), () => put(after));
 }
+/* The device parameter on the selected track's CC knob i (its values: devices.json). */
+function ccParam(i) { const tr = tracks[sel], slot = tr.cc[i]; return paramOf(tr.device, slot.num, slot.ch === undefined ? -1 : slot.ch); }
 function sendCcSlot(t, slot) { if (slot.ch >= 0) dsp("ccc", [t, slot.ch, slot.num, slot.val]); else dsp("cc", [t, slot.num, slot.val]); }
 /* Who the pads play for: nobody in Session view, or in Performance (unless a step is held). */
 /* Playing with a step held (any mode): the pads only set the step's notes, they
@@ -228,7 +232,7 @@ function setKbLock(t, v) {
     v = clamp(v, -KB_LOCK_MAX, KB_LOCK_MAX);
     kbLock[t] = v; markDirty();
     if (kbTrack !== t) dsp("ktr", [t, t === dryTrack ? 0 : v]);
-    showToast(v ? "KEY LOCKED " + signed(v) : "KEY UNLOCKED");
+    showToast(v ? "TRNSP LOCKED " + signed(v) : "TRNSP UNLOCKED");
     paintLeds(); needsDraw = true;
 }
 function onKeyPad(i, on) {
@@ -338,7 +342,7 @@ function perfPadColor(i) {
     const k = keyOf(i);
     return k === null ? C_OFF
         : i === keyHold.current ? C_WHITE
-        : kbLock[sel] && keyTranspose(k, kbOct, scaleLen()) === kbLock[sel] ? C_PERFORMANCE
+        : kbLock[sel] && keyTranspose(k, kbOct, scaleLen()) === kbLock[sel] ? (transFlashOn() ? C_WHITE : C_OFF)   /* the key it's transposed to: flashes */
         : k % scaleLen() === 0 ? col : C_LIGHTGREY;
 }
 /* LFO pads: held, the knob above edits them (pad 5 + knob 5 = shape, pad 6 +
@@ -603,7 +607,7 @@ function sendSessionKeys() { const v = sessionHeldKey(); dsp("gtr", [v !== null 
 function setSessionLock(v) {
     gTrans = clamp(v, -KB_LOCK_MAX, KB_LOCK_MAX); markDirty();
     sendSessionKeys();
-    showToast(gTrans ? "SONG KEY LOCKED " + signed(gTrans) : "SONG KEY UNLOCKED");
+    showToast(gTrans ? "SONG TRNSP LOCKED " + signed(gTrans) : "SONG TRNSP UNLOCKED");
     paintLeds(); needsDraw = true;
 }
 function onSessionKey(i, on) {
@@ -623,6 +627,9 @@ const MUTE_BLINK_MS = 350;
 function muteBlinkOn() { return Math.floor(Date.now() / MUTE_BLINK_MS) % 2 === 0; }
 const LEAD_PULSE_MS = 400;
 let leadPulseWas = -1;
+/* A transpose locked on the keyboard (Performance; Session for the song): its key flashes (user 2026-12-13). */
+function transFlashOn() { return Math.floor(Date.now() / 250) % 2 === 0; }
+let transFlashWas = -1;
 function leadPulseOn() { return Math.floor(Date.now() / LEAD_PULSE_MS) % 2 === 0; }
 let muteBlinkWas = -1;
 function sessionPadColor(i) {
@@ -630,7 +637,7 @@ function sessionPadColor(i) {
     const k = sessionKeyOf(i);
     if (k === null) return C_OFF;
     if (i === sKeyHold.current) return C_WHITE;
-    if (gTrans && keyTranspose(k, sKbOct, scaleLen()) === gTrans) return C_PERFORMANCE;
+    if (gTrans && keyTranspose(k, sKbOct, scaleLen()) === gTrans) return transFlashOn() ? C_WHITE : C_OFF;   /* the song's transpose: flashes */
     return k === 0 ? C_LIGHTGREY : C_DARKGREY;
 }
 let macroDirty = false, macroAt = 0;
@@ -666,8 +673,26 @@ let src = SRC_FOLLOW, bpm10 = 1200, clockOut = 0, swing = 62;   /* swing: SWING'
 /* GROOVE (Shift + Step 7): its name ("" none) and amount; the list: grooves.json beside the projects, else seque's own. */
 let groove = "", grooveAmt = 100, grooveMel = 1, grooves = BUILTIN_GROOVES;
 /* Your devices: devices.json beside the projects (GENERIC is always there). */
+let myDevices = [];                     /* devices.json's entries as written (the browser page edits them) */
 function loadDevices() {
-    try { setDevices(deviceList(typeof host_read_file === "function" ? host_read_file(SAVE_DIR + "/" + DEVICE_FILE) : null)); } catch (_e) { setDevices([]); }
+    let text = null;
+    try { text = typeof host_read_file === "function" ? host_read_file(SAVE_DIR + "/" + DEVICE_FILE) : null; } catch (_e) { text = null; }
+    myDevices = libRead(text);
+    setDevices(deviceList(text));
+}
+/* The page changed the list: write it, reload, and tracks on a device follow (gone: GENERIC; the
+ * knobs keep their CCs and values, with the device's names). false: not written. */
+function saveDevices(list) {
+    if (typeof host_write_file !== "function") return false;
+    if (typeof host_ensure_dir === "function") host_ensure_dir(SAVE_DIR);
+    if (!host_write_file(SAVE_DIR + "/" + DEVICE_FILE, libText(list))) return false;
+    loadDevices();
+    tracks.forEach((tr) => {
+        if (!DEVICES.some((d) => d.id === tr.device)) { tr.device = "generic"; tr.mdev = 0; }
+        tr.cc = tr.cc.map((sl) => { const x = paramOf(tr.device, sl.num, sl.ch === undefined ? -1 : sl.ch); return { ...sl, name: x.name, short: x.short }; });
+    });
+    markDirty(); needsDraw = true;
+    return true;
 }
 function loadGrooves() {
     try { grooves = grooveList(typeof host_read_file === "function" ? host_read_file(SAVE_DIR + "/" + GROOVE_FILE) : null); } catch (_e) { grooves = BUILTIN_GROOVES; }
@@ -1026,7 +1051,7 @@ function changedTags(tr) {
     const t = [];
     if (tr.trans && (notesSeq || tr.mode === MODE_ARP)) t.push("TR" + signed(tr.trans));
     const ti = tracks.indexOf(tr);
-    if (ti >= 0 && kbLock[ti]) t.push("KEY" + signed(kbLock[ti]));
+    if (ti >= 0 && kbLock[ti]) t.push("TRNSP" + signed(kbLock[ti]));
     return t.join(" ");
 }
 const LIVE_FLAGS = ["EVL", "SHZ", "LFO"];
@@ -3125,7 +3150,7 @@ function draw() {
             /* what's held: the keyboard's transpose (and octave), the repeat rate, Fill */
             const kv = kbNow(), rk = repeatNow();
             const live = [
-                kv !== null ? (kbHeld() === null ? "LOCK " : "KEY ") + signed(kv) : "",
+                kv !== null ? "TRNSP " + signed(kv) : "",
                 kbOct ? "KB OCT " + signed(kbOct) : "",
                 rk >= 0 ? "RPT " + REPEAT_RATES[repRates[rk]].label : "",
                 fillOn ? "FILL" : "",
@@ -3264,7 +3289,8 @@ function onKnob(i, delta) {
     /* Shift = bigger jumps: transpose and tune move by octaves (own detent count) */
     const big = shift && (r0 === "trans" || r0 === "tune" || r0 === "atune");
     const dr = shift && r0 === "ldep" ? "lpol" : shift && r0 === "lrate" ? "lsync"   /* Shift: the LFO's polarity / sync */
-        : r0 === "lrate" && !tracks[sel].lfo.sync ? "lratef" : r0;   /* the LFO's time rate: fine, a value a detent */
+        : r0 === "lrate" && !tracks[sel].lfo.sync ? "lratef"   /* the LFO's time rate: fine, a value a detent */
+        : (r0 === "cc" || r0 === "ccstep") && ccIsChoice(ccParam(i)) ? "ccopt" : r0;   /* a device's choices (SAW / SQR): a few detents each */
     delta = detents.feed(i, big ? dr + "Oct" : dr, delta);
     if (delta === 0) return;                             /* still building up to the next value */
     const euclidTrack = tracks[sel].mode === MODE_EUCLID;
@@ -3278,7 +3304,7 @@ function onKnob(i, delta) {
         const tr = tracks[sel], slot = tr.cc[i];
         for (const h of heldSteps()) {
             const was = motionAt(tr, "cc" + i, h);
-            ccRecWrite(sel, i, h, clamp((was === null ? slot.val : was) + delta, slot.min, slot.max));
+            ccRecWrite(sel, i, h, ccTurn(ccParam(i), was === null ? slot.val : was, delta));
         }
         return;
     }
@@ -3350,7 +3376,7 @@ function onKnob(i, delta) {
     case "cc": {
         const slot = tr.cc[i];
         if (ccPick && ccPick.knob === i) ccPick = null;   /* turning it: the choice is dropped, back to its value */
-        const v = clamp(slot.val + delta, slot.min, slot.max);
+        const v = ccTurn(ccParam(i), slot.val, delta);   /* choices: the next one; else a value a detent */
         if (v !== slot.val) {
             slot.val = v; sendCcSlot(sel, slot);
             if (ccRecording()) ccRecWrite(sel, i, playheadStep(sel), v);   /* recording: into the step it's on (Move) */
@@ -4838,6 +4864,73 @@ function sendEverything() {
     sendChordSrc();
 }
 
+/* ---- the browser page (Schwung's Tool tab, move.local:7700; web.mjs, src/web_ui.html) ----
+ * It reaches seque through the DSP's mailbox: the snapshot it shows goes out as "web_state"
+ * whenever it changes (and now and then anyway, in case a write was lost), its commands come
+ * in from "web_in", a few a look. */
+let webSent = "", webSentAt = 0, webDone = { seq: 0, ok: 1, text: "" }, webDev = "";
+function webSnapshot() {
+    const used = new Set(tracks.map((tr) => tr.device));
+    return webState({ app: "seque", projects: projects.list(), cur: projects.current, pmax: PROJECTS_NEW_MAX, done: webDone,
+        devs: myDevices.map((d) => ({ id: d.id, name: d.name, on: d.on || "usb", n: (d.params || []).length, used: used.has(d.id) ? 1 : 0 })),
+        dmax: DEVICE_MAX, dev: myDevices.find((d) => d.id === webDev) || "" });   /* dev: the one the page opened, whole */
+}
+/* A device command -> "" done, else why not. */
+function webDevice(c) {
+    let r;
+    switch (c.op) {
+    case "devget": if (!myDevices.some((d) => d.id === c.id)) return "NO SUCH DEVICE"; webDev = c.id; return "";
+    case "devput": r = libPut(myDevices, c.dev, { id: typeof c.id === "string" ? c.id : "", replace: !!c.replace }); break;
+    case "devdel": r = libRemove(myDevices, c.id); break;
+    case "devmove": r = libMove(myDevices, c.id, c.to); break;
+    default: return null;
+    }
+    if (r.err) return r.err + (r.exists ? ": " + r.exists : "");
+    if (!saveDevices(r.list)) return "COULDN'T WRITE DEVICES.JSON";
+    if (r.id) webDev = r.id;
+    showToast("DEVICES UPDATED", 1200);
+    return "";
+}
+/* One command from the page -> what it says back (shown there): "" = done, else why not. */
+function webProject(c) {
+    const id = Number(c.id), has = projects.list().some((p) => p.id === id);
+    switch (c.op) {
+    case "open": if (!has) return "NO SUCH PROJECT"; openProject(id); return "";
+    case "new":
+        if (projects.full) return PROJECTS_NEW_MAX + " PROJECTS: DELETE ONE FIRST";
+        newProject(typeof c.name === "string" ? c.name : ""); return "";
+    case "dup":
+        if (id !== projects.current) return "OPEN IT FIRST";
+        if (projects.full) return PROJECTS_NEW_MAX + " PROJECTS: DELETE ONE FIRST";
+        duplicateProject(); return "";
+    case "rename":
+        if (!has || typeof c.name !== "string") return "NO SUCH PROJECT";
+        if (renaming && renaming.id === id) renaming = null;   /* being renamed on the Move too: the page's name wins */
+        projects.rename(id, c.name); needsDraw = true; return "";
+    case "delete":
+        if (!has) return "NO SUCH PROJECT";
+        if (id === projects.current) return "IT'S OPEN: OPEN ANOTHER FIRST";
+        if (menu.open && menu.page && menu.page.id === "project") menu.back();   /* its page on the Move: gone */
+        projects.remove(id); needsDraw = true; return "";
+    case "move": if (!has || !Number.isInteger(c.to)) return "NO SUCH PROJECT"; projects.move(id, c.to); needsDraw = true; return "";
+    }
+    return "UNKNOWN: " + String(c.op).slice(0, 20);
+}
+function webDo(c) {
+    const dev = webDevice(c), why = dev === null ? webProject(c) : dev;
+    webDone = { seq: Number(c.seq) || 0, ok: why ? 0 : 1, text: why };
+}
+function webTick() {
+    if (typeof host_module_get_param !== "function" || typeof host_module_set_param !== "function") return;
+    for (let k = 0; k < 4; k++) {
+        const c = webCommand(host_module_get_param("web_in"));
+        if (!c) break;
+        try { webDo(c); } catch (_e) { /* one bad command: the rest still run */ }
+    }
+    const st = webSnapshot(), now = Date.now();
+    if (st !== webSent || now - webSentAt >= WEB_RESEND_MS) { host_module_set_param("web_state", st); webSent = st; webSentAt = now; }
+}
+
 /* ---- projects (Shift + Step 1) ---- */
 function openProject(id) {
     if (id === projects.current) return;
@@ -4854,18 +4947,20 @@ function openProject(id) {
     paintLeds(); needsDraw = true;
     showToast(projects.name, 1500);
 }
-function newProject() {
-    if (projects.full) { showWarning(["64 PROJECTS:", "DELETE ONE FIRST"]); return; }
+/* A new, empty project, open. From the Move: straight to naming it (a click: done); the page names it itself. */
+function newProject(name) {
+    if (projects.full) { showWarning([PROJECTS_NEW_MAX + " PROJECTS:", "DELETE ONE FIRST"]); return; }
     saveNow();
-    projects.create();
+    projects.create(name || undefined);
     wipeTracks();
     markDirty();
     menu.close();
     paintLeds(); needsDraw = true;
-    startRename(projects.current, projects.name);   /* straight to naming it (a click: done) */
+    if (name === undefined) startRename(projects.current, projects.name);
+    else showToast(projects.name, 1500);
 }
 function duplicateProject() {
-    if (projects.full) { showWarning(["64 PROJECTS:", "DELETE ONE FIRST"]); return; }
+    if (projects.full) { showWarning([PROJECTS_NEW_MAX + " PROJECTS:", "DELETE ONE FIRST"]); return; }
     saveNow();
     projects.duplicate();
     markDirty(); saveNow();
@@ -5100,6 +5195,7 @@ globalThis.init = function () {
 globalThis.tick = function () {
     tickCount++;
     flushOutbox();
+    if (tickCount % WEB_EVERY === 0) webTick();          /* the browser page's mailbox */
     if (moonoPressure >= 0) { dsp("mpr", [sel, moonoPressure]); moonoPressure = -1; }   /* the latest only */
     moono.tick();                                         /* after the outbox: a MOONO track's route exists before its sound */
     moveLayerTick();
@@ -5133,6 +5229,10 @@ globalThis.tick = function () {
     /* Mode buttons: re-sent twice a second, in case Move painted over them. */
     if (Date.now() - modeRefreshAt >= 500) { modeRefreshAt = Date.now(); leds.refreshButtons(MODE_BUTTON_CCS); }
     if (takeover()) { const b = sampleFlashOn(); if (b !== sampleFlashWas) { sampleFlashWas = b; sampleLed(); } } else sampleFlashWas = -1;
+    if ((performanceOn && view === "note" && kbLock[sel]) || (view === "session" && gTrans)) {   /* a locked transpose's key flashes */
+        const b = transFlashOn() ? 1 : 0;
+        if (b !== transFlashWas) { transFlashWas = b; paintLeds(); }
+    } else transFlashWas = -1;
     if (tracks[sel].muted) {                             /* its blink */
         const b = muteBlinkOn() ? 1 : 0;
         if (b !== muteBlinkWas) { muteBlinkWas = b; paintLeds(); }

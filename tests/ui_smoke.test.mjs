@@ -2433,7 +2433,7 @@ test("Performance keyboard: Shift + key / Shift + Up-Down lock the transpose; a 
     const at = sent.params.length;
     cc(49, 127); pad(12); pad(12, false); cc(49, 0); sync();   /* Shift + the 5th key */
     assert.equal(last(at, /^ktr 9 /), "ktr 9 4", "locked a fifth up (4 scale steps)");
-    assert.match(top(), /LOCK \+4/);
+    assert.match(top(), /TRNSP \+4/);
     pad(10); sync();
     assert.equal(last(at, /^ktr 9 /), "ktr 9 2", "a held key plays over the lock");
     pad(10, false); sync();
@@ -2445,7 +2445,7 @@ test("Performance keyboard: Shift + key / Shift + Up-Down lock the transpose; a 
     assert.equal(last(at, /^ktr 9 /), "ktr 9 11");
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* leaving Performance keeps it */
     assert.equal(last(at, /^ktr 9 /), "ktr 9 11");
-    assert.match(top(), /KEY\+11/);
+    assert.match(top(), /TRNSP\+11/);
     cc(40, 127); cc(40, 0); sync();
     cc(49, 127); pad(8); pad(8, false); cc(49, 0); sync();   /* Shift + the first key: unlock */
     assert.equal(last(at, /^ktr 9 /), "ktr 9 0");
@@ -3661,4 +3661,74 @@ test("Track settings' Device lists only what lives on the track's output: USB ge
     click(); jog(13); click();                           /* back to USB 10 */
     settings();
     assert.match(sent.params.map(([, v]) => v).join(";").split(";").filter((c) => /och 9 /.test(c)).pop(), /och 9 9$/);
+});
+
+test("the browser page: projects listed in its snapshot; new / rename / reorder / delete / open from it, each answered", () => {
+    sync(40);
+    const inbox = [], get = globalThis.host_module_get_param;
+    globalThis.host_module_get_param = (k) => (k === "web_in" ? (inbox.shift() || "") : get(k));
+    const snap = () => { const st = sent.params.filter(([k]) => k === "web_state").pop(); return st ? JSON.parse(st[1]) : null; };
+    const page = () => { const s = snap(); return { list: JSON.parse(s.projects), cur: Number(s.cur), done: JSON.parse(s.done), pmax: Number(s.pmax) }; };
+    let seq = 0;
+    const ask = (op, f = {}) => { inbox.push(JSON.stringify({ op, seq: ++seq, ...f })); ticks(20); return page().done; };
+    ticks(20);
+    const start = page();
+    assert.equal(snap().app, "seque");
+    assert.equal(start.pmax, 32);
+    const first = start.cur;
+    assert.deepEqual(ask("new", { name: "web song" }), { seq, ok: 1, text: "" });
+    let p = page();
+    assert.equal(p.list[p.list.length - 1].name, "WEB SONG", "named as the page asked, cleaned");
+    const song = p.cur;
+    assert.notEqual(song, first, "and open");
+    assert.equal(ask("delete", { id: song }).text, "IT'S OPEN: OPEN ANOTHER FIRST");
+    assert.equal(ask("rename", { id: song, name: "remix!" }).ok, 1);
+    assert.equal(page().list.find((x) => x.id === song).name, "REMIX");
+    assert.equal(ask("move", { id: song, to: 0 }).ok, 1);
+    assert.equal(page().list[0].id, song, "first now");
+    assert.equal(ask("dup", { id: first }).text, "OPEN IT FIRST");
+    assert.equal(ask("open", { id: first }).ok, 1);
+    assert.equal(page().cur, first);
+    assert.equal(ask("delete", { id: song }).ok, 1);
+    assert.ok(!page().list.some((x) => x.id === song), "gone");
+    assert.equal(ask("open", { id: 999 }).text, "NO SUCH PROJECT");
+    assert.match(ask("frobnicate").text, /^UNKNOWN/);
+    inbox.push("not json"); ticks(20);
+    assert.equal(page().done.seq, seq, "junk is ignored");
+    globalThis.host_module_get_param = get;
+});
+
+test("the browser page: devices listed; add / change / reorder / delete written to devices.json, and tracks on them follow", () => {
+    sync(40);
+    const inbox = [], get = globalThis.host_module_get_param, read = globalThis.host_read_file, hadWrite = globalThis.host_write_file;
+    let file = null;                                   /* seque writes the whole list: what it reads back */
+    globalThis.host_module_get_param = (k) => (k === "web_in" ? (inbox.shift() || "") : get(k));
+    globalThis.host_read_file = (p) => (p.endsWith("/devices.json") ? file : read ? read(p) : null);
+    globalThis.host_write_file = (p, t) => { if (p.endsWith("/devices.json")) { file = t; return true; } return hadWrite ? hadWrite(p, t) : true; };
+    const snap = () => JSON.parse(sent.params.filter(([k]) => k === "web_state").pop()[1]);
+    let seq = 0;
+    const ask = (op, f = {}) => { inbox.push(JSON.stringify({ op, seq: ++seq, ...f })); ticks(20); return JSON.parse(snap().done); };
+    ticks(20);
+    let devs = JSON.parse(snap().devs);
+    assert.deepEqual(devs.map((d) => d.id), ["syntha", "synthb", "slotsyn"]);
+    assert.equal(Number(snap().dmax), 16);
+    assert.equal(ask("devget", { id: "syntha" }).ok, 1);
+    const a = JSON.parse(snap().dev);
+    assert.equal(a.params[0][1], "FILT FREQ");
+    const box = { name: "Box 9", params: [["CUT", "CUTOFF", 74, { def: 127 }], ["WAV", "WAVE", 70, { opts: ["SAW", "SQR"], at: [0, 64] }]], knobs: ["CUT", "WAV"] };
+    assert.equal(ask("devput", { dev: box }).ok, 1);
+    assert.equal(JSON.parse(file).devices.length, 4, "written");
+    assert.equal(JSON.parse(snap().dev).id, "box9", "and opened");
+    assert.equal(ask("devput", { dev: box }).text, "YOU HAVE IT ALREADY: box9");
+    assert.equal(ask("devmove", { id: "box9", to: 0 }).ok, 1);
+    assert.equal(JSON.parse(snap().devs)[0].id, "box9");
+    assert.equal(ask("devput", { dev: { ...a, params: a.params.map((x) => (x[2] === 74 ? ["FRQ", "BRIGHTNESS", 74] : x)), knobs: ["FRQ"] }, id: "syntha" }).ok, 1);
+    assert.match(JSON.parse(file).devices.find((d) => d.id === "syntha").params[0][1], /BRIGHTNESS/);
+    assert.equal(ask("devdel", { id: "box9" }).ok, 1);
+    assert.equal(JSON.parse(file).devices.length, 3);
+    assert.equal(ask("devdel", { id: "box9" }).text, "NO SUCH DEVICE");
+    assert.equal(ask("devput", { dev: { name: "" } }).ok, 0);
+    globalThis.host_module_get_param = get; globalThis.host_read_file = read; globalThis.host_write_file = hadWrite;
+    if (!read) delete globalThis.host_read_file;
+    if (!hadWrite) delete globalThis.host_write_file;
 });

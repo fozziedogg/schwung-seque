@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createProjects, cleanName, nameTurn, copyName, autoName, NAME_CHARS, NAME_MAX } from "../src/lib/projects.mjs";
+import { createProjects, cleanName, nameTurn, copyName, autoName, NAME_CHARS, NAME_MAX, PROJECTS_NEW_MAX } from "../src/lib/projects.mjs";
 import { createStore } from "../src/lib/store.mjs";
 import { createTracks } from "../src/lib/model.mjs";
 
@@ -79,6 +79,38 @@ test("new / open / duplicate / rename / delete", () => {
     assert.equal(re.current, 1);
     assert.equal(re.create(), id2 + 2, "ids are never reused");
     assert.equal(re.name, "PROJECT 03");
+});
+
+test("reorder: a project to any place, the others closing up; kept across a restart", () => {
+    const io = mkIo();
+    const pj = createProjects(io, "/d");
+    pj.load(DEF); pj.create("B"); pj.create("C"); pj.create("D");
+    assert.deepEqual(pj.names(), ["PROJECT 01", "B", "C", "D"]);
+    const d = pj.list()[3].id, a = pj.list()[0].id;
+    assert.ok(pj.move(d, 0));
+    assert.deepEqual(pj.names(), ["D", "PROJECT 01", "B", "C"]);
+    assert.ok(pj.move(a, 99), "past the end: last");
+    assert.deepEqual(pj.names(), ["D", "B", "C", "PROJECT 01"]);
+    assert.equal(pj.move(999, 0), false, "no such project");
+    const cur = pj.current;
+    const re = createProjects(io, "/d"); re.load(DEF);
+    assert.deepEqual(re.names(), ["D", "B", "C", "PROJECT 01"]);
+    assert.equal(re.current, cur, "the open one stays open");
+});
+
+test("new and duplicate stop at 32 projects; an index with more (older versions: 64) still lists them all", () => {
+    const io = mkIo();
+    const pj = createProjects(io, "/d");
+    pj.load(DEF);
+    while (!pj.full) assert.ok(pj.create());
+    assert.equal(pj.list().length, PROJECTS_NEW_MAX);
+    assert.equal(pj.create(), 0); assert.equal(pj.duplicate(), 0);
+    const idx = JSON.parse(io.files.get("/d/projects-a.json") || io.files.get("/d/projects-b.json"));
+    const big = { ...idx, counter: idx.counter + 10, list: Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: "P" + (i + 1) })), nextId: 41 };
+    io.files.set("/d/projects-a.json", JSON.stringify(big));
+    const re = createProjects(io, "/d"); re.load(DEF);
+    assert.equal(re.list().length, 40, "nothing hidden");
+    assert.ok(re.full);
 });
 
 test("rig settings (clock, Setup, Workflow) stay when switching projects; tempo / key don't", () => {

@@ -30,7 +30,7 @@ import {
 import { CHORD_SIZES, SPREADS, STRUM_MAX, BASSES, HOLDS } from "./chords.mjs";
 import { BOOLS, PLAY_MODES } from "./euclid.mjs";
 import { ENTRY_ADVANCES } from "./stepentry.mjs";
-import { deviceOf, paramOf } from "./devices.mjs";
+import { deviceOf, paramOf, ccText, ccBar } from "./devices.mjs";
 import { LFO_SHAPES, LFO_DESTS, LFO_SHORT, LFO_SYNC_RATES, LFO_FREE_RATES, lfoRateLabel } from "./lfo.mjs";
 import { humStage, ROLES } from "./drum.mjs";
 
@@ -219,9 +219,9 @@ export function describeKnob(i, ctx) {
             const slot = ctx.cc[i], x = paramOf(ctx.device || "generic", slot.num, slot.ch === undefined ? -1 : slot.ch);
             const lane = ctx.motion && ctx.motion["cc" + i];
             const v = s.index >= 0 && lane && lane[s.index] !== null && lane[s.index] !== undefined ? lane[s.index] : null;
-            return { scope: scope + "  CC " + slot.num, name: x.name, short: v === null ? "--" : String(v), ccShort: x.short,
-                value: v === null ? "--" : String(v), sub: v === null ? "TURN TO SET (NOW " + slot.val + ")" : "DELETE + TOUCH: CLEAR",
-                bar: { kind: "uni", frac: ((v === null ? slot.val : v) - slot.min) / Math.max(1, slot.max - slot.min) } };
+            return { scope: scope + "  CC " + slot.num, name: x.name, short: v === null ? "--" : ccText(x, v).slice(0, 4), ccShort: x.short,
+                value: v === null ? "--" : ccText(x, v), sub: v === null ? "TURN TO SET (NOW " + ccText(x, slot.val) + ")" : "DELETE + TOUCH: CLEAR",
+                bar: ccBar(x, v === null ? slot.val : v) };
         }
         case "rat": return {
             scope, name: "RATCHETS", value: String(s.rat),
@@ -277,7 +277,7 @@ export function describeKnob(i, ctx) {
     case "cc": {                                          /* knob i = CC slot i; named by the track's device */
         const slot = ctx.cc[i], x = paramOf(ctx.device || "generic", slot.num, slot.ch === undefined ? -1 : slot.ch);
         return { scope: deviceOf(ctx.device).name + "  CC " + slot.num + (x.ch >= 0 ? " CH" + (x.ch + 1) : ""), name: x.name, short: x.short, ccShort: x.short,
-            sub: "JOG: ANOTHER PARAMETER", value: String(slot.val), bar: { kind: "uni", frac: (slot.val - slot.min) / Math.max(1, slot.max - slot.min) } };
+            sub: "JOG: ANOTHER PARAMETER", value: ccText(x, slot.val), bar: ccBar(x, slot.val) };   /* in the device's own terms (devices.json values) */
     }
     case "ldep": {                                        /* the track's LFO: depth, bipolar (Shift: polarity) */
         const l = ctx.lfo, on = l && l.on;

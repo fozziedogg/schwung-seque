@@ -21,7 +21,8 @@ export const NAME_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 /* Settings kept by the rig, not the project. */
 export const GLOBAL_KEYS = ["src", "clockOut", "fullVel", "quant", "metro", "metroLevel", "countIn", "recMode", "patQuant", "linkSwitch", "linkCopy", "mutMode", "repRates"];
 const INDEX = ["projects-a.json", "projects-b.json"];
-const PROJECTS_MAX = 64;
+const PROJECTS_MAX = 64;              /* read from the index (older versions allowed 64) */
+export const PROJECTS_NEW_MAX = 32;   /* new / duplicate stop here (user 2026-12-13) */
 
 export const autoName = (n) => "PROJECT " + String(n).padStart(2, "0");
 
@@ -133,7 +134,7 @@ export function createProjects(io, dir) {
         },
         /* A new project, open (the caller empties the tracks and saves). -> its id. */
         create(name) {
-            if (!index || index.list.length >= PROJECTS_MAX) return 0;
+            if (!index || index.list.length >= PROJECTS_NEW_MAX) return 0;
             const id = index.nextId++;
             const n = name ? cleanName(name) : autoName(index.nextNum++);
             index.list.push({ id, name: n });
@@ -161,6 +162,16 @@ export function createProjects(io, dir) {
             stores.delete(id);
             return true;
         },
-        get full() { return !!index && index.list.length >= PROJECTS_MAX; },
+        /* Reorder: project id to position to (0 = first), the others closing up. */
+        move(id, to) {
+            const p = index && entry(id);
+            if (!p || !Number.isInteger(to)) return false;
+            const rest = index.list.filter((x) => x !== p), at = Math.max(0, Math.min(rest.length, to));
+            if (index.list[at] === p) return true;
+            rest.splice(at, 0, p);
+            index.list = rest;
+            return writeIndex();
+        },
+        get full() { return !!index && index.list.length >= PROJECTS_NEW_MAX; },
     };
 }

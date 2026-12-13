@@ -22,6 +22,20 @@
  * drums (optional): a drum machine's pads, up to 16 of [short, name, note
  * 0-127]: a USB drum track on this device lays its 16 drums out in this
  * order, named (no params: the CC knobs are GENERIC's).
+ * A parameter may end with its values (optional, user 2026-12-13): an object after the CC (or
+ * the channel) saying what the CC means on the device, for the knob screen and Delete + touch:
+ *   {"bi": true}                          centred: 64 = 0, shown -64..+63 on a centred bar
+ *   {"min": -24, "max": 24, "unit": "ST"} 0..127 spread over the device's own range (centred
+ *                                         bar if it runs through 0)
+ *   {"opts": ["SAW", "SQR", "TRI"]}       choices: 0..127 split evenly; a knob steps through
+ *                                         them, sending the middle of each one's range
+ *   {"opts": [...], "at": [0, 1, 2]}      choices at those CC values (the chart's): sent as
+ *                                         they are; a value between counts as the one below
+ *   {"def": 0}                            the value Delete + touch goes back to (else 64;
+ *                                         choices: the first)
+ *   {"sec": "FILTER"}                     (with any of these, or alone) its section on the
+ *                                         device's chart: the browser page groups by it
+ * e.g. ["DET", "DETUNE", 94, {"bi": true}], ["WAV", "WAVE", 70, 2, {"opts": ["SAW", "SQR"]}].
  * on (optional): "move" = it lives in a Move track's slot (a Schwung synth such
  * as MOONO), so it's offered for MOVE tracks; otherwise it's USB gear (the default).
  * Anything that doesn't make sense is skipped, never an error.
@@ -29,13 +43,18 @@
 
 import { MOONO_DEVICE } from "./moono_device.mjs";
 
-const p = (short, name, cc, ch) => (ch === undefined ? { short, name, cc, ch: -1 } : { short, name, cc, ch });
+const p = (short, name, cc, ch, v = null, sec = "") => {
+    const x = { short, name, cc, ch: ch === undefined ? -1 : ch, v };
+    if (sec) x.sec = sec;                       /* its section on the device's chart ("FILTER", "MIX"), for the browser page */
+    return x;
+};
 
 export const DEVICE_FILE = "devices.json";
-export const DEVICE_MAX = 32;                /* devices in the file */
+export const DEVICE_MAX = 16;                /* devices in the file (user 2026-12-13: 16 slots) */
 export const PARAM_MAX = 128;                /* parameters a device */
 export const SHORT_MAX = 4, NAME_MAX = 14, DEVICE_NAME_MAX = 12;
 export const DRUM_MAP_MAX = 16;              /* drums a device (a drum track's 16 pads) */
+export const OPTS_MAX = 32, OPT_MAX = 8, UNIT_MAX = 4, SEC_MAX = 24;   /* choices a parameter, characters a choice / unit */
 
 /* Generic: plain CC numbers. */
 const GENERIC_PARAMS = Array.from({ length: 128 }, (_, n) => p(n < 100 ? "CC" + n : "C" + n, "CC " + n, n));
@@ -48,6 +67,77 @@ export let DEVICES = [GENERIC];
 
 const clean = (s, n) => String(s).toUpperCase().replace(/[^ -~]/g, "").trim().slice(0, n);
 
+const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+const isCc = (n) => Number.isInteger(n) && n >= 0 && n <= 127;
+
+/* A parameter's values (see above), checked; null = plain 0..127. Anything odd is left out. */
+export function validValues(spec) {
+    if (!isObj(spec)) return null;
+    const def = isCc(spec.def) ? spec.def : null;
+    if (Array.isArray(spec.opts)) {
+        const opts = spec.opts.slice(0, OPTS_MAX).map((o) => clean(o, OPT_MAX));
+        if (opts.length >= 2 && opts.every(Boolean)) {
+            const at = Array.isArray(spec.at) && spec.at.length === opts.length && spec.at.every(isCc) && spec.at.every((a, i) => !i || a > spec.at[i - 1]) ? spec.at.slice() : null;
+            return { kind: "opts", opts, at, def };
+        }
+    }
+    const min = Number(spec.min), max = Number(spec.max);
+    if (spec.min !== undefined && spec.max !== undefined && Number.isFinite(min) && Number.isFinite(max) && min < max)
+        return { kind: "range", min, max, unit: typeof spec.unit === "string" ? clean(spec.unit, UNIT_MAX) : "", def };
+    if (spec.bi === true) return { kind: "bi", def };
+    return def !== null ? { kind: "plain", def } : null;
+}
+
+/* What a CC value means on the parameter: its choice (0-based), else -1. */
+export function optOf(x, val) {
+    const v = x && x.v;
+    if (!v || v.kind !== "opts") return -1;
+    if (v.at) { let i = 0; while (i + 1 < v.at.length && val >= v.at[i + 1]) i++; return i; }
+    return Math.min(v.opts.length - 1, Math.floor(val * v.opts.length / 128));
+}
+/* The CC value that picks choice i: its "at" value (what the chart lists), else the middle of its even share. */
+export function optValue(x, i) {
+    const v = x.v, n = v.opts.length;
+    if (v.at) return v.at[i];
+    return Math.floor((Math.ceil(i * 128 / n) + Math.ceil((i + 1) * 128 / n) - 1) / 2);
+}
+/* The value as the device shows it ("SAW", "+12", "-3.5 ST", "64"). */
+export function ccText(x, val) {
+    const v = x && x.v;
+    if (!v || v.kind === "plain") return String(val);
+    if (v.kind === "opts") return v.opts[optOf(x, val)];
+    if (v.kind === "bi") { const d = val - 64; return d > 0 ? "+" + d : String(d); }
+    const n = v.min + (val / 127) * (v.max - v.min), whole = Number.isInteger(v.min) && Number.isInteger(v.max) && v.max - v.min >= 10;
+    const t = whole ? String(Math.round(n)) : n.toFixed(1);
+    return (v.min < 0 && Number(t) > 0 ? "+" : "") + (t === "-0" || t === "-0.0" ? t.slice(1) : t) + (v.unit ? " " + v.unit : "");
+}
+/* The knob screen's bar: centred for bi and a range through 0, else from the left. */
+export function ccBar(x, val) {
+    const v = x && x.v;
+    if (v && v.kind === "bi") return { kind: "bi", frac: (val - 64) / 64 };
+    if (v && v.kind === "range" && v.min < 0 && v.max > 0) {
+        const n = v.min + (val / 127) * (v.max - v.min);
+        return { kind: "bi", frac: n >= 0 ? n / v.max : -n / v.min };
+    }
+    if (v && v.kind === "opts") return { kind: "uni", frac: optOf(x, val) / (v.opts.length - 1) };
+    return { kind: "uni", frac: val / 127 };
+}
+/* A turn of delta: choices step one at a time, anything else a CC value a detent. */
+export function ccTurn(x, val, delta) {
+    if (x && x.v && x.v.kind === "opts") {
+        const i = Math.max(0, Math.min(x.v.opts.length - 1, optOf(x, val) + Math.sign(delta)));
+        return i === optOf(x, val) ? val : optValue(x, i);
+    }
+    return Math.max(0, Math.min(127, val + delta));
+}
+/* Where Delete + touch puts it. */
+export function ccDefault(x) {
+    const v = x && x.v;
+    if (v && v.def !== null && v.def !== undefined) return v.def;
+    return v && v.kind === "opts" ? optValue(x, 0) : 64;
+}
+export function ccIsChoice(x) { return !!(x && x.v && x.v.kind === "opts"); }
+
 /* One device from devices.json, checked; null if it can't be used. */
 export function validDevice(d) {
     if (!d || typeof d !== "object" || typeof d.name !== "string" || !(Array.isArray(d.params) || Array.isArray(d.drums))) return null;
@@ -59,13 +149,14 @@ export function validDevice(d) {
         if (params.length >= PARAM_MAX) break;
         if (!Array.isArray(x) || x.length < 3) continue;
         const short = clean(x[0], SHORT_MAX), pname = clean(x[1], NAME_MAX), cc = Number(x[2]);
-        const ch = x.length > 3 && x[3] !== null && x[3] !== undefined ? Number(x[3]) : 0;
+        const spec = isObj(x[3]) ? x[3] : isObj(x[4]) ? x[4] : null;   /* its values: after the CC or the channel */
+        const ch = x.length > 3 && x[3] !== null && x[3] !== undefined && !isObj(x[3]) ? Number(x[3]) : 0;
         if (!short || !pname || !Number.isInteger(cc) || cc < 0 || cc > 127) continue;
         if (!Number.isInteger(ch) || ch < 0 || ch > 16) continue;      /* 1-16; 0 / none = the track's */
         const key = cc + "/" + (ch ? ch - 1 : -1);
         if (shorts.has(short) || keys.has(key)) continue;              /* each short and CC + channel once */
         shorts.add(short); keys.add(key);
-        params.push(p(short, pname, cc, ch ? ch - 1 : undefined));
+        params.push(p(short, pname, cc, ch ? ch - 1 : undefined, validValues(spec), spec && typeof spec.sec === "string" ? clean(spec.sec, SEC_MAX) : ""));
     }
     const drums = [], notes = new Set();
     for (const x of Array.isArray(d.drums) ? d.drums : []) {
@@ -83,6 +174,32 @@ export function validDevice(d) {
     for (const x of params) { if (knobs.length >= 8) break; if (!knobs.includes(x.short)) knobs.push(x.short); }
     while (knobs.length < 8) knobs.push(knobs[knobs.length - 1]);  /* fewer than 8 parameters: the last again */
     return { id, name, params, knobs, drums, on };
+}
+
+/* A checked device back in devices.json's form (what the browser page edits and seque writes). */
+export function deviceEntry(d) {
+    const vals = (v, sec) => {
+        const o = {};
+        if (sec) o.sec = sec;
+        if (!v) return sec ? o : null;
+        if (v.kind === "opts") { o.opts = v.opts.slice(); if (v.at) o.at = v.at.slice(); }
+        else if (v.kind === "range") { o.min = v.min; o.max = v.max; if (v.unit) o.unit = v.unit; }
+        else if (v.kind === "bi") o.bi = true;
+        if (v.def !== null && v.def !== undefined) o.def = v.def;
+        return o;
+    };
+    const params = d.params === GENERIC.params ? [] : d.params.map((x) => {
+        const row = [x.short, x.name, x.cc];
+        if (x.ch >= 0) row.push(x.ch + 1);
+        const v = vals(x.v, x.sec);
+        if (v) row.push(v);
+        return row;
+    });
+    const e = { name: d.name, id: d.id };
+    if (d.on === "move") e.on = "move";
+    if (params.length) { e.params = params; e.knobs = d.knobs.slice(); }
+    if (d.drums.length) e.drums = d.drums.map((x) => [x.short, x.name, x.note]);
+    return e;
 }
 
 /* A drum machine's name for a note (its drums list), or "". */
@@ -116,7 +233,7 @@ export function paramOf(id, cc, ch = -1) {
 }
 
 /* A CC knob slot on parameter x (value kept if given). */
-export function slotFor(x, val = 64) { return { num: x.cc, ch: x.ch, name: x.name, short: x.short, min: 0, max: 127, val }; }
+export function slotFor(x, val = ccDefault(x)) { return { num: x.cc, ch: x.ch, name: x.name, short: x.short, min: 0, max: 127, val }; }
 
 /* The 8 knobs a device starts on. */
 export function deviceSlots(id) {

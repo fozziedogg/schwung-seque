@@ -25,6 +25,7 @@
 #include "pads.h"
 #include "recev.h"
 #include "synth.h"
+#include "web.h"
 
 #define SEQUE_DSP_VERSION 93
 #define REC_RING 16
@@ -111,6 +112,7 @@ typedef struct {
     uint32_t capq_head, capq_tail;
     uint32_t cap_seq, cap_last;   /* captures done; notes in the last one */
     uint32_t cap_group;
+    web_t web;               /* the browser page's mailbox (web.h); zeroed by calloc */
 } seque_t;
 
 static const host_api_v1_t *g_host = NULL;
@@ -832,6 +834,10 @@ static void set_param(void *inst, const char *key, const char *val) {
     } else if (strncmp(key, "mno:", 4) == 0) {           /* mno:<track>:<key>: that track's Moono */
         char *end; long t = strtol(key + 4, &end, 10);
         if (*end == ':' && t >= 0 && t < 16) synth_set(&s->syn, (int)t, end + 1, val);
+    } else if (strcmp(key, "web") == 0) {                /* the browser page: a command, for the UI */
+        web_push(&s->web, val);
+    } else if (strcmp(key, "web_state") == 0) {          /* the UI: the page's snapshot */
+        web_set_state(&s->web, val);
     } else if (strncmp(key, "mnl:", 4) == 0) {           /* mnl:<track>: its per-step Moono values */
         long t = strtol(key + 4, NULL, 10);
         if (t >= 0 && t < 16) synth_locks(&s->syn, (int)t, val);
@@ -845,6 +851,12 @@ static int get_param(void *inst, const char *key, char *buf, int buf_len) {
         long t = strtol(key + 8, NULL, 10);
         return t >= 0 && t < 16 ? snprintf(buf, buf_len, "%u %u", s->syn.ons[t], s->syn.dropped) : -1;
     }
+    /* the browser page (Schwung's Tool tab): who we are, its snapshot and when it changed, its commands */
+    if (strcmp(key, "module_id") == 0) return snprintf(buf, (size_t)buf_len, "seque");
+    if (strcmp(key, "state") == 0) return web_get_state(&s->web, buf, buf_len);
+    if (strcmp(key, "rui_poll") == 0) return web_poll(&s->web, buf, buf_len);
+    if (strcmp(key, "web_in") == 0) return web_pop(&s->web, buf, buf_len);
+    if (strcmp(key, "web_rev") == 0) return snprintf(buf, (size_t)buf_len, "%u %u", s->web.rev, s->web.dropped);
     if (strcmp(key, "moono_tempo") == 0)                 /* what a MOONO track's Sync follows: "<bpm> <beat>" */
         return snprintf(buf, buf_len, "%.2f %.3f", moono_bpm(), moono_beat());
     if (strncmp(key, "mno:", 4) == 0) {                  /* mno:<track>:<key>: that track's Moono */

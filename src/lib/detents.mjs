@@ -13,7 +13,7 @@ export const DETENTS_PER_VALUE = {
     /* medium ranges: 2 */
     trans: 2, atune: 2, nudge: 2, dnudge: 2, cond: 2, prob: 2, strum: 2, sstrum: 2, tune: 2, rvel: 2,
     ehits: 2, erot: 2, esteps: 2, ebool: 4, erate: 4, etune: 2, evel: 1, elen: 1,
-    cc: 1, ldep: 1, lrate: 3, lshape: 3, ldest: 3, lratef: 1, lpol: 3, lsync: 3, mut: 1, spice: 2, sfocus: 1, dens: 1, grange: 2, move: 4, vary: 2, gvel: 1, glen: 1, gtune: 2, grate: 4, gsteps: 2,
+    cc: 1, ccopt: 3, ldep: 1, lrate: 3, lshape: 3, ldest: 3, lratef: 1, lpol: 3, lsync: 3, mut: 1, spice: 2, sfocus: 1, dens: 1, grange: 2, move: 4, vary: 2, gvel: 1, glen: 1, gtune: 2, grate: 4, gsteps: 2,
     ptrn: 4, eplay: 4, trole: 4, gstu: 3, gsts: 4, eoct: 4, aspd: 4, arange: 4, dist: 2, aptn: 4, arng: 4,
     pvel: 1, plen: 1, ptune: 2, prate: 4, pdiv: 2, harm: 2, fmode: 4, ssize: 4, sinv: 4, sspread: 4, frng: 1, fphr: 4, drift: 1,
     /* wide ranges: 1 (vel, cc, and anything not listed) */

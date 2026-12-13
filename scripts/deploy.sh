@@ -36,12 +36,18 @@ if [ -f grooves/grooves.json ]; then
     ssh "$HOST" "mv -f /data/UserData/schwung/seque/grooves.json.new /data/UserData/schwung/seque/grooves.json"
     echo "== grooves.json copied"
 fi
-# Your own devices (devices.json, see scripts/devices.mjs), if you made some: beside the projects.
+# Your own devices (devices.json, see scripts/devices.mjs): only onto a Move that has none yet.
+# Once it has one, the Move's copy is the real one (seque's browser page edits it there), so a
+# deploy never overwrites it.
 if [ -f devices/devices.json ]; then
-    ssh "$HOST" "mkdir -p /data/UserData/schwung/seque"
-    scp -q devices/devices.json "$HOST:/data/UserData/schwung/seque/devices.json.new"
-    ssh "$HOST" "mv -f /data/UserData/schwung/seque/devices.json.new /data/UserData/schwung/seque/devices.json"
-    echo "== devices.json copied"
+    if ssh "$HOST" "test -f /data/UserData/schwung/seque/devices.json"; then
+        echo "== devices.json: the Move has its own (left as it is)"
+    else
+        ssh "$HOST" "mkdir -p /data/UserData/schwung/seque"
+        scp -q devices/devices.json "$HOST:/data/UserData/schwung/seque/devices.json.new"
+        ssh "$HOST" "mv -f /data/UserData/schwung/seque/devices.json.new /data/UserData/schwung/seque/devices.json"
+        echo "== devices.json copied (the Move had none)"
+    fi
 fi
 echo "== done. Open seque from the Tools menu (Shift+Vol+Step 13)."
 echo "   A new dsp.so takes effect the next time seque is opened."
