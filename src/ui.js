@@ -2587,6 +2587,14 @@ function shiftOverlay() { return shift && view === "note" && !loopMode && hold.h
 
 /* Something else has the knobs (CC mode, Move's editor, Moono's screen): Sample flashes the
  * takeover colour (user 2026-12-13); otherwise it's lit (it does something on every track). */
+/* CC mode's title: the track's device and where it plays ("S4 POLY" / "CH 2"); no device: CC KNOBS. */
+function ccTitle() {
+    const tr = tracks[sel], d = deviceOf(tr.device);
+    if (d.id === "generic") return ["CC KNOBS", ""];
+    if (tr.output === OUT_MOONO) return [d.name, ""];
+    if (tr.output === 1) { const mt = moveTrackOf(tr); return [d.name, mt >= 0 ? "MOVE T" + (mt + 1) : "MOVE CH " + (tr.midiCh + 1)]; }
+    return [d.name, "CH " + (tr.midiCh + 1)];
+}
 function takeover() { return !!(moveLayer || moono.layer || ccMode()); }
 function sampleFlashOn() { return Math.floor(Date.now() / 250) % 2; }
 let sampleFlashWas = -1;
@@ -3028,9 +3036,12 @@ function draw() {
     clear_screen();
     if (Date.now() < layerFlashUntil) {                  /* Performance: which CC layer, big */
         useFont(FONT_BIG);
-        const w = ccMode() ? "CC KNOBS" : view === "session" ? "SESSION" : perfView() ? "PERFORM" : MODE_NAMES[tracks[sel].mode];
-        print(Math.floor((128 - text_width(w)) / 2), 22, w, 1);
+        const cc = ccMode() ? ccTitle() : null;
+        const w = cc ? cc[0] : view === "session" ? "SESSION" : perfView() ? "PERFORM" : MODE_NAMES[tracks[sel].mode];
+        if (text_width(w) > 128) useFont(FONT_DEFAULT);
+        print(Math.floor((128 - text_width(w)) / 2), cc && cc[1] ? 16 : 22, w, 1);
         useFont(FONT_DEFAULT);
+        if (cc && cc[1]) print(Math.floor((128 - text_width(cc[1])) / 2), 40, cc[1], 1);
         needsDraw = false; lastDraw = Date.now();
         return;
     }

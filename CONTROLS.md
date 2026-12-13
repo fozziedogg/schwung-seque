@@ -47,7 +47,7 @@ Up to 32 (new and duplicate stop there). The browser page (move.local:7700, Tool
 
 **Your own grooves** (from Ableton Live, on a computer): `node scripts/grooves.mjs "<a groove>.agr" ...` (up to 10; Live's grooves are in the Live app's Core Library, Grooves folder; only the XML ones can be read, the script says which it skipped) writes `grooves/grooves.json` (before a file, for that file only: `--velocity 35` = its accents a third as deep, `--timing 50`, `--name "UK GARAGE"`), and `scripts/deploy.sh` copies it beside your projects on the Move. It is yours: not part of seque, git ignores it. Open seque again to see the new list.
 
-**New project** goes straight to naming it (a click: done), and starts empty with the current key, scale and tempo. A project holds all 16 tracks and their 8 patterns (devices, LFOs, CC knobs too), tempo, key, scale, swing, the new-step velocity / length and the selected track. **Setup and Workflow** (Clock, Clock out, repeat rates, Quantize, Count-in, …), the metronome and Full Velocity belong to the Move, not a project: they stay when you switch. Up to 64 projects. The first time, your existing work becomes `PROJECT 01`.
+**New project** goes straight to naming it (a click: done), and starts empty with the current key, scale and tempo. A project holds all 16 tracks and their 8 patterns (devices, LFOs, CC knobs too), tempo, key, scale, swing, the new-step velocity / length and the selected track. **Setup and Workflow** (Clock, Clock out, repeat rates, Quantize, Count-in, …), the metronome and Full Velocity belong to the Move, not a project: they stay when you switch. Up to 32 projects. The first time, your existing work becomes `PROJECT 01`.
 
 ## Note view
 

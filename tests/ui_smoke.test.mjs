@@ -3732,3 +3732,20 @@ test("the browser page: devices listed; add / change / reorder / delete written 
     if (!read) delete globalThis.host_read_file;
     if (!hadWrite) delete globalThis.host_write_file;
 });
+
+test("CC mode on: the track's device and channel, big (no device: CC KNOBS)", () => {
+    sync(40);
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); sync(); };
+    const flash = () => {
+        const at = sent.printed.length; cc(118, 127); cc(118, 0); wait(60); sync();
+        const out = sent.printed.slice(at).join("|");
+        cc(118, 127); cc(118, 0); wait(2000); sync();          /* (off again) */
+        return out;
+    };
+    assert.match(flash(), /CC KNOBS/, "GENERIC");
+    settings(); jog(2); click(); jog(1); click(); jog(-2); settings();   /* Device: SYNTH A */
+    const seen = flash();
+    assert.match(seen, /SYNTH A\|CH \d+/, "the device, then its channel");
+    settings(); jog(2); click(); jog(-9); click(); jog(-2); settings();  /* back to GENERIC */
+});

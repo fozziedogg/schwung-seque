@@ -60,6 +60,15 @@ Main commands: `stp` (one step: values, arp overrides, notes), `loop`, `spd`, `d
 
 ## Build, test, deploy
 
+Needs Node 20+ (tests) and Docker (the DSP is built for arm64 Linux, glibc 2.35, as on Move).
+
+```sh
+./scripts/build.sh                                  # tests, then dist/seque-module.tar.gz
+MOVE_HOST=ableton@move.local ./scripts/deploy.sh    # copy it to your Move
+```
+
+A tag `vX.Y.Z` matching `src/module.json` builds a GitHub release. Moono's source lives in `moono/` (`bash moono/scripts/test.sh`); the build copies it into `src/` with `scripts/sync_moono.sh`, so edit `moono/`, never the copies.
+
 - `scripts/test.sh`: Node tests (logic, plus `ui_smoke` / `ui_restore` running the real ui.js on a fake host with a fake clock), then native C tests with sanitizers (protocol, engine timing, pads, arp, the whole plugin).
 - `scripts/build.sh`: tests, then `dsp.so` in Docker (Ubuntu 22.04 arm64, glibc ≤ 2.35 checked), then `dist/`.
-- `scripts/deploy.sh`: scp to the Move; refuses a build older than the source.
+- `scripts/deploy.sh`: scp to the Move; refuses a build older than the source. Copies `devices/devices.json` only to a Move that has none, so it never overwrites the page's edits.
