@@ -11,6 +11,8 @@ static void locks_reset(syn_voice_t *v) { for (int k = 0; k < SYN_LOCKS; k++) v-
 void synth_init(synth_t *s, const host_api_v1_t *host) {
     memset(s, 0, sizeof *s);
     s->api = moono_plugin_init_v2(host);
+    bc_init(&s->bus, 44100.0f);
+    msprings_init(&s->spr, 44100.0f);
     for (int i = 0; i < SYN_VOICES; i++) { s->v[i].lane = -1; locks_reset(&s->v[i]); }
 }
 
@@ -41,6 +43,7 @@ int synth_bind(synth_t *s, int lane, int on) {
     void *inst = s->api->create_instance("", NULL);
     if (!inst) return 0;
     s->v[i].inst = inst;
+    memset(s->v[i].sg, 0, sizeof s->v[i].sg);
     locks_reset(&s->v[i]);
     s->v[i].lane = (int16_t)lane;
     return 1;
@@ -125,11 +128,19 @@ void synth_locks(synth_t *s, int lane, const char *spec) {
     l->param = (int16_t)param;
 }
 
+#define SYN_MAXF   1024
+
 void synth_render(synth_t *s, int16_t *out, int frames) {
     int16_t tmp[2 * 128];
+    float acc[2 * SYN_MAXF], one[2 * 128], spr[MSPR_TANKS][SYN_MAXF];
+    if (frames > SYN_MAXF) frames = SYN_MAXF;
+    memset(acc, 0, sizeof(float) * 2 * (size_t)frames);
+    memset(spr, 0, sizeof spr);
+    int any = 0;
     for (int i = 0; i < SYN_VOICES; i++) {
         syn_voice_t *v = &s->v[i];
         if (v->lane < 0 || !v->inst) continue;
+        any = 1;
         int pos = 0;
         for (int k = 0; k <= s->nev; k++) {
             const syn_event_t *e = k < s->nev ? &s->ev[k] : 0;
@@ -138,10 +149,10 @@ void synth_render(synth_t *s, int16_t *out, int frames) {
             while (pos < upto) {                       /* render up to the event's sample */
                 int n = upto - pos > 128 ? 128 : upto - pos;
                 s->api->render_block(v->inst, tmp, n);
-                for (int j = 0; j < 2 * n; j++) {
-                    int32_t x = out[2 * pos + j] + tmp[j];
-                    out[2 * pos + j] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
-                }
+                for (int j = 0; j < 2 * n; j++) acc[2 * pos + j] += one[j] = tmp[j] * (1.0f / 32768.0f);
+                float *in[MSPR_TANKS] = { spr[MSPR_BIG] + pos, spr[MSPR_SML] + pos };
+                int size; const float mix = moono_host_spring(v->inst, &size);
+                msprings_feed(&s->spr, size, mix, v->sg, one, in, n);
                 pos += n;
             }
             if (e && e->st == SYN_SET) {               /* a step's value for one of its controls */
@@ -156,12 +167,30 @@ void synth_render(synth_t *s, int16_t *out, int frames) {
         }
     }
     s->nev = 0;
+    const float *in[MSPR_TANKS] = { spr[MSPR_BIG], spr[MSPR_SML] };
+    if (msprings_process(&s->spr, in, acc, frames)) any = 1;   /* (rings on after the note, and after its track) */
+    if (any) s->tail = BC_LA + 128;
+    else if (s->tail > 0) s->tail -= frames;           /* the last voice gone: what's still in the lookahead */
+    else return;
+    /* The Moonos together, limited (buscomp.h): two loud ones added went past full scale and were
+     * hard-clipped (user 2026-12-14: the higher one "warbled"); the first limiter's instant gain
+     * drop clicked (2026-12-15). Glue and colour are each Moono's own (its FX page). */
+    bc_process(&s->bus, acc, frames);
+    for (int j = 0; j < 2 * frames; j++) {
+        int32_t x = out[j] + (int32_t)lrintf(acc[j] * 32768.0f);
+        out[j] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+    }
 }
 
 int synth_set(synth_t *s, int lane, const char *key, const char *value) {
     int i = synth_voice_of(s, lane);
     if (i < 0 || !s->v[i].inst) return 0;
     s->api->set_param(s->v[i].inst, key, value);
+    if (!strcmp(key, "df_kill")) {                       /* Shift + Play, silent at once: the springs too, if nothing else is in them */
+        int alone = 1;
+        for (int k = 0; k < SYN_VOICES; k++) if (k != i && s->v[k].lane >= 0 && (s->v[k].sg[0] > 0.0f || s->v[k].sg[1] > 0.0f)) alone = 0;
+        if (alone) msprings_kill(&s->spr);
+    }
     /* the knob turned (or a whole sound loaded): the plugin dropped that step value, so the next
      * step's is sent again */
     syn_voice_t *v = &s->v[i];

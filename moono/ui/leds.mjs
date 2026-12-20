@@ -4,7 +4,7 @@
  * following the value in three steps (dark, dim, full) like Schwung's own grid. A blank knob is
  * off; a macro takes its target's colour. Pure: ui_chain.js sends what changes.
  */
-import { PARAMS, COLORS, LFO_DIVS, frac, lfoDiv, lfoHz } from "./pages.mjs";
+import { PAGES, PARAMS, COLORS, LFO_DIVS, frac, lfoDiv, lfoHz, isOff } from "./pages.mjs";
 
 /* the LFO is slow enough for a ring to follow it: under 6 Hz (Tempo: at 120 BPM) */
 function lfoSlow(st) {
@@ -25,6 +25,8 @@ export function knobColors(ctl) {
             out[k] = ramp[Math.min(ramp.length - 1, Math.floor((st.lfoValue + 1) / 2 * ramp.length))];
             continue;
         }
+        /* FX, as the DFAM's (user): each knob its group's colour, full; dim when that effect is off */
+        if (PAGES[st.page] && PAGES[st.page].id === "fx") { out[k] = isOff(prm, v) ? ramp[1] : ramp[ramp.length - 1]; continue; }
         out[k] = ramp[Math.min(ramp.length - 1, Math.floor(frac(prm, v) * ramp.length))];
     }
     return out;

@@ -12,11 +12,12 @@
  *   Osc 2 Tune       a turn steps semitones (4 detents each, the cents kept); Shift + turn, cents
  *   jog click        MENU: Settings (a click: its list; jog picks, a click steps the setting on,
  *                    Shift + click back; Back: MENU), then the presets (jog picks, click loads); Back closes
- *   MACRO page: a fixed set (1-3 BRIT LEN THIK, 5-6 VEL>, 7-8 KEY>); Shift + turn on VEL> or
- *                KEY> picks the control it pushes
+ *   Macros: BRIT LEN on MAIN, VEL> KEY> on MISC (fixed). Shift + turn on VEL>, KEY> or MOD>
+ *                picks the control it pushes; on BRIT, LEN it is momentary (full speed;
+ *                letting go of Shift puts them back where they were)
  *   Delete + touch   that control back to its default (MACRO page: the macro to centre)
  */
-import { PAGES, PARAMS, MACRO_PAGE, NMACROS, GRAPH_KEYS, SHIFT_KEYS, SYNCED, SETTINGS, range, wire } from "./pages.mjs";
+import { PAGES, PARAMS, MACRO_PAGE, NMACROS, GRAPH_KEYS, SHIFT_KEYS, SYNCED, SETTINGS, range, wire, lfoRateStep } from "./pages.mjs";
 import { parseMacro, formatMacro, registerMacro, VEL_DESTS } from "./macros.mjs";
 
 export const OVERLAY_LINGER_MS = 500;   /* a turn with no touch (none on the Move's knobs, mostly) */
@@ -31,6 +32,7 @@ const LFO_MS = 60;                 /* the RATE ring's pulse: the LFO read this o
 export function createController(io) {
     const s = {
         page: 0,
+        fxApart: !!io.fxApart,      /* a host with its own button for FX (seque): not among the pages */
         values: {},                 /* key -> panel number */
         macros: Array.from({ length: NMACROS }, () => parseMacro("")),   /* parsed (macros.mjs) */
         mvals: new Array(NMACROS).fill(0),      /* each macro's knob, panel units */
@@ -41,6 +43,7 @@ export function createController(io) {
         presets: null,              /* MENU: { cursor, names, rows }; row 0 is Settings, then the presets */
         settings: null,             /* MENU > Settings: { cursor } */
         del: false, shift: false,
+        held: new Map(),      /* Shift + BRIT / LEN: momentary; key -> its value before, put back on Shift's release */
         presetName: "", cpu: "",
         pollAt: 0, pollIdx: 0, cpuAt: 0,
         dirty: true,
@@ -80,7 +83,7 @@ export function createController(io) {
         for (let i = 0; i < 8; i++) {
             const k0 = target(i);
             if (!k0) continue;
-            const ks = [k0, s.page !== MACRO_PAGE && SHIFT_KEYS[k0]];   /* and its Shift layer: Shift shows it */
+            const ks = [k0, SHIFT_KEYS[k0]];                            /* and its Shift layer: Shift shows it */
             if (PARAMS[k0] && PARAMS[k0].def) for (const t of PARAMS[k0].def.targets) ks.push(t.key);   /* a macro's controls */
             for (const k of ks) {
                 if (!k) continue;
@@ -105,10 +108,17 @@ export function createController(io) {
         refreshPage();
     }
 
+    /* the next page along; FX apart: passed over, and nothing beside it */
+    const isFx = (p) => s.fxApart && !!PAGES[p] && PAGES[p].id === "fx";
+    function stepPage(dir) {
+        if (isFx(s.page)) return;
+        setPage(s.page + (isFx(s.page + dir) ? 2 * dir : dir));
+    }
+
     function knobTurn(i, delta, now) {
         if (i < 0 || i > 7 || !delta) return;
         let key = target(i);
-        if (s.shift && key && SHIFT_KEYS[key] && s.page !== MACRO_PAGE) key = SHIFT_KEYS[key];   /* the knob's Shift layer (macros: Shift is fine) */
+        if (s.shift && key && SHIFT_KEYS[key]) key = SHIFT_KEYS[key];   /* the knob's Shift layer (BRIT, LEN: momentary, below) */
         /* VEL>, KEY>: Shift + turn picks what it pushes (4 detents a control) */
         if (s.shift && key && PARAMS[key] && PARAMS[key].dest) {
             s.overlay = { knob: i, key, until: s.touched[i] ? Infinity : now + OVERLAY_LINGER_MS };
@@ -134,6 +144,9 @@ export function createController(io) {
         let v = s.values[key];
         if (v === undefined || v === null) v = read(key);
         if (v === null) return;
+        /* Shift + a delta macro (BRIT, LEN): momentary, at full speed; Shift's release puts it back */
+        const momentary = s.shift && prm.macro !== undefined && prm.def && prm.def.mode === "d";
+        if (momentary && !s.held.has(key)) s.held.set(key, v);
         if (prm.kind === "semis") {
             if (s.shift && key === target(i)) v = v + delta / 100;  /* a cent a detent (Shift on its own knob) */
             else {
@@ -160,9 +173,9 @@ export function createController(io) {
             s.enumAcc[i] -= steps * ENUM_DETENTS;
             v = Math.min(hi, Math.max(lo, Math.round(v) + steps));
         } else {
-            const fine = s.shift && key === target(i);              /* a Shift layer turns at full speed */
+            const fine = s.shift && key === target(i) && !momentary;  /* a Shift layer (and a momentary macro) turns at full speed */
             const step = (hi - lo) * STEP_FRAC * (fine ? FINE : 1);
-            v = Math.min(hi, Math.max(lo, v + delta * step));
+            v = Math.min(hi, Math.max(lo, v + (key === "lfo_rate" ? (hi - lo) * lfoRateStep(delta) : delta * step)));
             v = Math.round(v * 10000) / 10000;
         }
         if (v === s.values[key]) return;
@@ -215,7 +228,7 @@ export function createController(io) {
             if (n) s.presets.cursor = Math.min(n - 1, Math.max(0, s.presets.cursor + Math.sign(delta)));
             return;
         }
-        setPage(s.page + Math.sign(delta));
+        stepPage(Math.sign(delta));
     }
 
     /* The presets: the synth's own, then (a host with io.presetStore) the ones saved on the device:
@@ -281,7 +294,7 @@ export function createController(io) {
 
     function arrow(dir) {
         if (s.presets) return;
-        setPage(s.page + dir);
+        stepPage(dir);
     }
 
     /* Back: true when the screen used it (the host then stays) */
@@ -292,7 +305,21 @@ export function createController(io) {
     }
 
     function setDelete(on) { s.del = on; }
-    function setShift(on) { on = !!on; if (on !== s.shift) { s.shift = on; s.dirty = true; } }
+    function setShift(on) {
+        on = !!on;
+        if (on === s.shift) return;
+        s.shift = on; s.dirty = true;
+        if (!on) {                                        /* the momentary macros back where they were */
+            for (const [key, v] of s.held) {
+                const prm = PARAMS[key];
+                if (!prm) continue;
+                s.values[key] = v;
+                io.set(ioKey(key), wire(prm, v));
+                if (prm.macro !== undefined) s.mvals[prm.macro] = v;
+            }
+            s.held.clear();
+        }
+    }
 
     /* call every frame */
     function poll(now) {

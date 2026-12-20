@@ -22,10 +22,10 @@ plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-static int blk = 0, ons = 0, on_blk[64], on_note[64];
+static int blk = 0, ons = 0, on_blk[64], on_note[64], on_vel[64];
 static int ext(const uint8_t *m, int len) {
     for (int i = 0; i + 3 < len + 1 && i < len; i += 4)
-        if ((m[i + 1] & 0xF0) == 0x90 && m[i + 3] && ons < 64) { on_blk[ons] = blk; on_note[ons] = m[i + 2]; ons++; }
+        if ((m[i + 1] & 0xF0) == 0x90 && m[i + 3] && ons < 64) { on_blk[ons] = blk; on_note[ons] = m[i + 2]; on_vel[ons] = m[i + 3]; ons++; }
     return len;
 }
 static float host_bpm_now = 120.0f;
@@ -530,6 +530,35 @@ static void test_drum_pads(void) {
     api->destroy_instance(s);
 }
 
+/* A roll's hits follow its pad's pressure, from the strike's velocity on; another pad's, a lifting
+ * finger's 0 and Full Velocity don't; a velocity pad fixes it for that roll; the UI's copy (rlp) works
+ * while none comes by itself */
+static int roll_last(void *s) { (void)s; return ons > 0 ? on_vel[ons - 1] : -1; }
+static void test_roll_pressure(void) {
+    static int16_t buf[256];
+    const uint8_t ron[3] = { 0x90, 68 + 6, 40 }, roff[3] = { 0x80, 68 + 6, 0 }, von[3] = { 0x90, 68 + 5, 20 }, voff[3] = { 0x80, 68 + 5, 0 };
+    void *s = fresh();
+    long t = 0;
+    ons = 0;
+    api->set_param(s, "cmd", "1|src 1;bpm 1200;pads 0 0;pmap 4 40 40 40 40;pvel 4 0 64 0 0;prol 4 0 0 3 0;rec 1;play 1");
+#define AT(pad, v) do { const uint8_t m_[3] = { 0xA0, (uint8_t)(68 + (pad)), (uint8_t)(v) }; api->on_midi(s, m_, 3, MOVE_MIDI_SOURCE_INTERNAL); } while (0)
+    RUN_TO(22050 - 100);
+    api->on_midi(s, ron, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    RUN_TO(22050 + 1000); CHECK(roll_last(s) == 40);                       /* as struck */
+    api->set_param(s, "cmd", "2|rlp 6 70"); RUN_TO(t + 2756); CHECK(roll_last(s) == 70);   /* the UI's copy */
+    AT(6, 110); RUN_TO(t + 2756); CHECK(roll_last(s) == 110);
+    api->set_param(s, "cmd", "3|rlp 6 20"); RUN_TO(t + 2756); CHECK(roll_last(s) == 110);  /* the pad's own comes: not twice */
+    AT(6, 3); RUN_TO(t + 2756); CHECK(roll_last(s) == 10);                 /* never to nothing */
+    AT(6, 90); AT(6, 0); AT(5, 30); RUN_TO(t + 2756); CHECK(roll_last(s) == 90);
+    api->on_midi(s, von, 3, MOVE_MIDI_SOURCE_INTERNAL); api->on_midi(s, voff, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    AT(6, 120); RUN_TO(t + 2756); CHECK(roll_last(s) == 64);               /* the velocity pad's, kept */
+    api->on_midi(s, roff, 3, MOVE_MIDI_SOURCE_INTERNAL); RUN_TO(t + 6000);
+    api->on_midi(s, ron, 3, MOVE_MIDI_SOURCE_INTERNAL); AT(6, 100); RUN_TO(t + 2756 + 600); CHECK(roll_last(s) == 100);   /* a new roll: pressure again */
+    api->set_param(s, "cmd", "4|fvel 1"); AT(6, 50); RUN_TO(t + 2756); CHECK(roll_last(s) == 100);
+    api->on_midi(s, roff, 3, MOVE_MIDI_SOURCE_INTERNAL);
+    api->destroy_instance(s);
+}
+
 /* A MOONO track's Delay and LFO Sync follow seque's tempo, not the Move's: seque at 90 on its own
  * clock while the Move says 120; following, the Move's. Its beat: none stopped, seque's playing. */
 static void test_moono_tempo(void) {
@@ -679,13 +708,55 @@ static void test_moono_plays_all(void) {
     CHECK(notes >= 16 && gen >= 16);
 }
 
+/* a Moono track in Euclid (Gen, Notes) made a DFAM: its old sequence doesn't play into it (user 2026-12-18:
+ * step 5's pitch moved); a pad's note still does */
+static void dfam_audio(const char *seq, int dfam, int pad, int16_t *out, int blocks) {
+    void *s = fresh();
+    char cmd[512];
+    snprintf(cmd, sizeof cmd, "1|ping 1;src 1;bpm 1200;rout 2 4;loop 2 0 16%s;play 1", seq);
+    api->set_param(s, "mno:2:engine", "moono");
+    api->set_param(s, "cmd", cmd);
+    if (dfam) api->set_param(s, "mno:2:engine", "dfam");
+    for (int b = 0; b < blocks; b++) {
+        if (pad && b == 101) api->set_param(s, "cmd", "2|aud 2 49 100 1");   /* (mid-song) */
+        memset(out + b * 256, 0, 256 * sizeof *out); api->render_block(s, out + b * 256, 128);
+    }
+    api->destroy_instance(s);
+}
+static void test_dfam_own_sequence(void) {
+    enum { B = 700 };
+    static int16_t own[B * 256], got[B * 256];
+    static const char *const SEQ[] = { ";ev 2 0 4 16 0 100 2 6 0 0 0 0 49;ev 2 1 0 16 0 100 2 6 0 0 0 0 55;euc 2 1 0", ";gl 2 0 40 49 52 60;gen 2 1 100 2 6 4 0 0 0 0", ";stp 2 4 100 2 0 0 100 1 0 0 0 49" };
+    int loud = 0;
+    dfam_audio("", 1, 0, own, B);
+    for (int i = 0; i < B * 256; i++) if (abs(own[i]) > loud) loud = abs(own[i]);
+    CHECK(loud > 1000);                                   /* (its own steps play) */
+    for (int k = 0; k < 3; k++) {
+        dfam_audio(SEQ[k], 1, 0, got, B);
+        CHECK(!memcmp(own, got, sizeof own));
+        int moono = 0;
+        dfam_audio(SEQ[k], 0, 0, got, B);
+        for (int i = 0; i < B * 256; i++) if (abs(got[i]) > moono) moono = abs(got[i]);
+        CHECK(moono > 1000);                              /* (the same sequence plays a Moono) */
+    }
+    dfam_audio("", 1, 1, got, B);
+    CHECK(memcmp(own, got, sizeof own));
+    /* its track muted: silent (user 2026-12-18: it played on) */
+    int muted = 0;
+    dfam_audio(";mute 2 1", 1, 0, got, B);
+    for (int i = 0; i < B * 256; i++) if (abs(got[i]) > muted) muted = abs(got[i]);
+    CHECK(muted < 10);
+}
+
 int main(int argc, char **argv) {
+    test_dfam_own_sequence();
     test_moono_plays_all();
     test_moono_two_pads();
     test_moono_gears();
     test_moono_pressure();
     test_moono_tempo();
     test_drum_pads();
+    test_roll_pressure();
     test_chord_hold_and_rhythm();
     test_recev_layout();
     test_capture();

@@ -11,18 +11,19 @@
  */
 import { lfoHz, LFO_DIVS, lfoDiv, dlyTimes } from "./pages.mjs";
 
-const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+/* (the drawing hand, shared with seque's DFAM pictures: src/lib/dfamgraphs.mjs) */
+export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const CHECKER = (x, y) => ((x + y) & 1) === 0;
 
 /* the mass between a column curve and its zero line (signed: a trough fills upward to it) */
-function fillMass(g, x0, x1, yAt, baseY) {
+export function fillMass(g, x0, x1, yAt, baseY) {
     for (let x = x0; x < x1; x++) {
         const a = yAt(x), lo = Math.min(a, baseY), hi = Math.max(a, baseY);
         for (let y = lo; y <= hi; y++) if (CHECKER(x, y)) g.set_pixel(x, y, 1);
     }
 }
 /* the curve at full resolution: each column draws only the rows it newly reaches */
-function stroke(g, x0, x1, yAt) {
+export function stroke(g, x0, x1, yAt) {
     let py = yAt(x0);
     g.set_pixel(x0, py, 1);
     for (let x = x0 + 1; x < x1; x++) {
@@ -32,15 +33,15 @@ function stroke(g, x0, x1, yAt) {
         py = y;
     }
 }
-function dottedH(g, x0, x1, y) { for (let x = x0; x <= x1; x += 2) g.set_pixel(x, y, 1); }
-function dottedV(g, x, y0, y1) { for (let y = y0; y <= y1; y += 2) g.set_pixel(x, y, 1); }
+export function dottedH(g, x0, x1, y) { for (let x = x0; x <= x1; x += 2) g.set_pixel(x, y, 1); }
+export function dottedV(g, x, y0, y1) { for (let y = y0; y <= y1; y += 2) g.set_pixel(x, y, 1); }
 function dot(g, x, y) { g.fill_rect(x, y, 2, 2, 1); }
 function line(g, ax, ay, bx, by) { g.draw_line(Math.round(ax), Math.round(ay), Math.round(bx), Math.round(by), 1); }
 
 /* ---- filter: Schwung's idealised lowpass (filterGainAt "lp"), cutoff and resonance in 0..1 -- */
 const PASS = 0.62, EDGE = 0.10;
 const bump = (u, c, w) => Math.exp(-(((u - c) * w) ** 2));
-function lowpass(u, c, r) {
+export function lowpass(u, c, r) {
     const cx = EDGE + c * (1 - 2 * EDGE), dropW = 0.09;   /* 24 dB: steeper than Schwung's 12 */
     const pk = r * (1 - PASS), top = PASS + pk;
     if (u <= cx) return PASS + pk * bump(cx - u, 0, 8);
@@ -78,7 +79,16 @@ export function drawEnvelope(g, ev, focus, which, x0, y0, w, h) {
     /* the decay bows: gently by itself, a fast drop then a tail when percussive */
     const sh = ev(`${which}_dshape`);
     const bow = 1.4 + (1 - clamp(sh === null || sh === undefined ? 1 : sh, 0, 1)) * 4.6;   /* turned down: percussive */
+    /* Loop: while held, attack (from the sustain level) and decay again, and again */
+    const looping = ev(`${which}_loop`) >= 0.5 && k("sustain") < 0.98;
+    const cyc = Math.max(4, susX - x0), riseW = Math.max(1, peakX - x0);
     const yAt = (x) => {
+        if (looping && x > susX && x < gateX) {
+            const t = (x - susX) % cyc;
+            if (t < riseW) return Math.round(susY + (top - susY) * (t / riseW));
+            const u = (t - riseW) / Math.max(1, cyc - riseW);
+            return Math.round(susY + (top - susY) * Math.pow(1 - u, bow));
+        }
         for (let i = 0; i < pts.length - 1; i++) {
             const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
             if (x < ax || x > bx) continue;
@@ -95,7 +105,7 @@ export function drawEnvelope(g, ev, focus, which, x0, y0, w, h) {
     for (let i = 0; i < 4; i++) {
         const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
         const bold = i === stage && focus.startsWith(which);   /* the stage being turned: bold */
-        if (i === 1 && bx > ax) {                               /* the decay's curve */
+        if ((i === 1 || (i === 2 && looping)) && bx > ax) {     /* the decay's curve (and Loop's cycles) */
             stroke(g, ax, bx + 1, yAt);
             if (bold) { stroke(g, ax + 1, bx + 1, (x) => yAt(x - 1)); stroke(g, ax, bx + 1, (x) => Math.max(top, yAt(x) - 1)); }
             continue;
@@ -145,31 +155,25 @@ function waveCell(g, x0, y0, w, h, sample) {
     fillMass(g, x0, x0 + w, yAt, mid);
     stroke(g, x0, x0 + w, yAt);
 }
-/* Both oscillators side by side, each as tall as its level, Osc 2 at its pitch against Osc 1 (two
- * cycles of Osc 1 in its cell). The one being turned is drawn bold. */
+/* Both oscillators side by side, each its wave, two cycles, as tall as its level; never its pitch or SYNC (user 2026-12-18:
+ * "confusing and messy"). Osc 2 as Lo: a modulator, dotted. The one being turned is drawn bold. */
 export function drawOsc(g, ev, focus, x0, y0, w, h) {
     const gap = 10, cw = Math.floor((w - gap) / 2);
-    const semis = (ev("osc2_tune") - 0.5) * 48;
     const cells = [
-        { x: x0, wave: Math.round(ev("osc1_wave")), lvl: ev("osc1_lvl"), pw: 0.5 - 0.45 * ev("pw"), cycles: 2,
-          on: /^(osc1_|pw$)/.test(focus) },
-        { x: x0 + cw + gap, wave: Math.round(ev("osc2_wave")), lvl: ev("osc2_lvl"), pw: 0.275,
-          cycles: clamp(2 * Math.pow(2, semis / 12), 0.5, 8), on: /^(osc2_|osc_sync)/.test(focus) },
+        { x: x0, wave: Math.round(ev("osc1_wave")), lvl: ev("osc1_lvl"), pw: 0.5 - 0.45 * ev("pw"), on: /^(osc1_|pw$|pitch$)/.test(focus) },
+        { x: x0 + cw + gap, wave: Math.round(ev("osc2_wave")), lvl: ev("osc2_lvl"), pw: 0.5 - 0.45 * ev("pw2"), on: /^(osc2_|osc_sync|pw2$)/.test(focus) },
     ];
-    const sync = ev("osc_sync") >= 0.5, lo = ev("osc2_lo") >= 0.5;
-    /* Sync: Osc 2 starts over with each of Osc 1's two cycles; Lo: one slow cycle, a modulator */
-    const ph2 = (u, c) => (sync ? (((u * 2) % 1) * c.cycles / 2) % 1 : (u * c.cycles) % 1);
-    if (lo) cells[1].cycles = 1;
+    const lo = ev("osc2_lo") >= 0.5;
     cells.forEach((c, n) => {
         g.print(c.x - 7, y0 + Math.floor((h - 7) / 2), String(n + 1), 1);
         if (n && lo) {                                           /* Lo: out of the mix, so drawn dotted */
             const mid = y0 + Math.round((h - 1) / 2), amp = (h - 1) / 2 * clamp(c.lvl, 0.2, 1);
-            for (let x = c.x; x < c.x + cw; x += 2) g.set_pixel(x, clamp(Math.round(mid - amp * shape(c.wave, (x - c.x) / cw, c.pw)), y0, y0 + h - 1), 1);
+            for (let x = c.x; x < c.x + cw; x += 2) g.set_pixel(x, clamp(Math.round(mid - amp * shape(c.wave, (2 * (x - c.x) / cw) % 1, c.pw)), y0, y0 + h - 1), 1);
             return;
         }
         const mid = y0 + Math.round((h - 1) / 2), amp = (h - 1) / 2 * clamp(c.lvl, 0, 1);
         const u = (x) => (x - c.x) / cw;
-        const yAt = (x) => clamp(Math.round(mid - amp * shape(c.wave, n && !lo ? ph2(u(x), c) : (u(x) * c.cycles) % 1, c.pw)), y0, y0 + h - 1);
+        const yAt = (x) => clamp(Math.round(mid - amp * shape(c.wave, (2 * u(x)) % 1, c.pw)), y0, y0 + h - 1);
         if (c.lvl <= 0.001) { g.draw_line(c.x, mid, c.x + cw - 1, mid, 1); return; }
         fillMass(g, c.x, c.x + cw, yAt, mid);
         stroke(g, c.x, c.x + cw, yAt);
@@ -201,14 +205,15 @@ export function drawLfo(g, ev, focus, x0, y0, w, h) {
 }
 /* Key tracking: the cutoff across five octaves of keys, against none (the dotted line) */
 export function drawKeys(g, ev, focus, x0, y0, w, h) {
-    const k0 = ev("keytrack"), kt = (k0 + k0 * k0 * k0) / 2, mid = y0 + Math.round((h - 1) / 2);
+    /* (the pivot C1, the left edge: as set there, higher keys brighter, as a Minimoog's) */
+    const k0 = ev("keytrack"), kt = (k0 + k0 * k0 * k0) / 2, mid = y0 + h - 3;
     dottedH(g, x0, x0 + w - 1, mid);
     for (let o = 0; o <= 5; o++) {                          /* the C of each octave, C1..C6 */
         const x = x0 + Math.round(o / 5 * (w - 1));
         g.draw_line(x, y0 + h - 2, x, y0 + h - 1, 1);
     }
     /* 5 octaves of keys move the cutoff k x 5 octaves (k = x + x^3, up to 200%); 200% spans the box */
-    const yAt = (x) => clamp(Math.round(mid - kt * ((x - x0) / (w - 1) - 0.5) * (h - 3)), y0, y0 + h - 1);
+    const yAt = (x) => clamp(Math.round(mid - kt * ((x - x0) / (w - 1)) * (h - 3)), y0, y0 + h - 1);
     fillMass(g, x0, x0 + w, yAt, mid);
     stroke(g, x0, x0 + w, yAt);
 }
@@ -228,7 +233,7 @@ export function drawDrive(g, ev, focus, x0, y0, w, h) {
 }
 
 /* ---- the delay: the note, then its echoes, left above the line, right below -------------- */
-export function drawDelay(g, ev, focus, x0, y0, w, h) {
+export function drawDelay(g, ev, focus, x0, y0, w, h, spanOf = null) {   /* (the DFAM's: the seconds shown for a time) */
     const { left, right } = dlyTimes(ev);
     const ping = ev("dly_ping") >= 0.5, send = ev("dly_mode") >= 0.5, mix = ev("dly_mix");
     const dry = send ? 1 : Math.cos(mix * Math.PI / 2), wet = send ? mix : Math.sin(mix * Math.PI / 2);
@@ -240,8 +245,8 @@ export function drawDelay(g, ev, focus, x0, y0, w, h) {
     if (ping) { let t = 0, a = wet; for (let n = 0; n < 16; n++) { t += n % 2 ? right : left; taps.push([t, a, n % 2 ? 1 : 0, Math.floor(n / 2) + 1]); a *= fb; } }
     else for (const [ch, T] of [[0, left], [1, right]]) { let a = wet; for (let n = 1; n <= 16; n++) { taps.push([n * T, a, ch, n]); a *= fb; } }
     /* Tone: darker, each echo softer and wider the more it repeats; brighter, a crisp line */
-    const tc = Math.max(-1, Math.min(1, ev("dly_tone") * 2 - 1)), dark = Math.max(0, -tc);
-    const span = Math.max(left, right) * (ping ? 7 : 6);
+    const tc = Math.max(-1, Math.min(1, ev("dly_tone") * 2 - 1)), dark = Math.max(0, -tc, ev("dly_type") >= 0.5 ? 0.8 : 0);   /* (Dub: blurred) */
+    const span = spanOf ? spanOf(Math.max(left, right)) : Math.max(left, right) * (ping ? 7 : 6);
     const xOf = (t) => x0 + 2 + Math.round(t / span * (w - 5));
     g.draw_line(x0 + 2, mid - Math.round(dry * half), x0 + 2, mid + Math.round(dry * half), 1);   /* the note */
     for (const [t, a, ch, n] of taps) {
@@ -254,6 +259,16 @@ export function drawDelay(g, ev, focus, x0, y0, w, h) {
     }
 }
 
+/* ---- the spring reverb: the spring between its two ends, BIG long, SML half of it; more in, wider coils -------- */
+export function drawSpring(g, ev, focus, x0, y0, w, h) {
+    const v = clamp(ev("spr_mix"), 0, 1), mid = y0 + Math.round((h - 1) / 2), half = Math.floor((h - 1) / 2);
+    const len = ev("spr_type") >= 0.5 ? Math.round(w / 2) : w, a = x0 + Math.round((w - len) / 2), b = a + len - 1;
+    for (const x of [a, b]) g.draw_line(x, mid - half, x, mid + half, 1);
+    if (v <= 0.0005) { dottedH(g, a + 1, b - 1, mid); return; }
+    const amp = 2 + (half - 3) * Math.sqrt(v);
+    stroke(g, a + 1, b, (x) => Math.round(mid + amp * Math.sin((x - a) * Math.PI / 4) * Math.min(1, (x - a) / 6, (b - x) / 6)));
+}
+
 export function drawGraph(g, kind, ev, focus, x0, y0, w, h) {
     switch (kind) {
     case "filter": return drawFilter(g, ev, focus, x0, y0, w, h);
@@ -263,6 +278,7 @@ export function drawGraph(g, kind, ev, focus, x0, y0, w, h) {
     case "keys": return drawKeys(g, ev, focus, x0, y0, w, h);
     case "lfo": return drawLfo(g, ev, focus, x0, y0, w, h);
     case "drive": return drawDrive(g, ev, focus, x0, y0, w, h);
+    case "spring": return drawSpring(g, ev, focus, x0, y0, w, h);
     case "delay": return drawDelay(g, ev, focus, x0, y0, w, h);
     }
 }

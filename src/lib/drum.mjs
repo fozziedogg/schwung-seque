@@ -92,8 +92,8 @@ export function padTool(i) {
     return row < 2 ? { vel: n } : { roll: n };
 }
 /* What the DSP gets for the 32 pads: fixed velocities (pvel; the roll pads
- * play the drum's VELO, `rollVel`) and roll rates (prol), 0 = none. */
-export function padVels(rollVel = 0) { return Array.from({ length: 32 }, (_, i) => { const p = padTool(i); return !p ? 0 : p.vel !== undefined ? DRUM_VELS[p.vel] : rollVel; }); }
+ * as struck, then by pressure: the DSP) and roll rates (prol), 0 = none. */
+export function padVels() { return Array.from({ length: 32 }, (_, i) => { const p = padTool(i); return !p ? 0 : p.vel !== undefined ? DRUM_VELS[p.vel] : 0; }); }
 export function padRolls() { return Array.from({ length: 32 }, (_, i) => { const p = padTool(i); return p && p.roll !== undefined ? ROLL_RATES[p.roll].pulses : 0; }); }
 
 /* An empty lane: no hits, step values from the lane. */

@@ -39,7 +39,7 @@ with 2× oversampling), on a fraction of Move's CPU.
 
 ```
 note stack ─► pitch (glide, bend, drift) ─► OSC1 ┐
-                                           OSC2 ├─► mixer ─► drive ─► LADDER ─► VCA ─► DC block ─► soft clip
+                                           OSC2 ├─► mixer ─► AC 23 Hz (squares: 5) ─► drive ─► LADDER ─► VCA ─► DC block ─► soft clip
                                            SUB  │              ▲          ▲
                                            NOISE┘     filter env ┘  amp env ┘
          [ everything from the oscillators to the VCA runs at OS × 44.1 kHz, then a halfband decimator ]
@@ -48,7 +48,8 @@ note stack ─► pitch (glide, bend, drift) ─► OSC1 ┐
 - **Oversampling.** The oscillators produce samples directly at the oversampled rate, so
   nothing is upsampled. A cascade of halfband FIR decimators returns to 44.1 kHz.
   OS = 2 is the default; 4 is a harness option to measure what it buys.
-- **Oscillators.** Phase accumulators. Saw and pulse use PolyBLEP; triangle uses PolyBLAMP.
+- **Oscillators.** Phase accumulators. Saw and pulse use PolyBLEP; triangle uses PolyBLAMP
+  (its corners rounded and leaning a little, as measured off a DFAM: `tri_round`).
   Waves: triangle, saw, square, pulse (width set by PW), shark (rises over 3/4 of the cycle, falls over
   the last 1/4: the Minimoog's triangle-saw) and, Osc 2 only, narrow (a fixed 10% pulse; Osc 1 has PW).
   The knob steps Saw Square Pulse (Narrow) Tri Shark; sounds store the engine's index (Tri 0, Saw 1,
@@ -69,13 +70,21 @@ note stack ─► pitch (glide, bend, drift) ─► OSC1 ┐
     zero-delay by linearizing each tanh around its last value (Mystran's method), with 1 or 2
     passes. Closest to Diva.
   - Common to all three: per-stage cutoff mismatch scaled by Age, resonance up to
-    self-oscillation, optional bass compensation, keytracking. The cutoff coefficient is
+    self-oscillation, bass compensation (Bass Comp, at 10 by default), keytracking (from C1, MIDI 36, as a Minimoog's
+    keyboard voltage starts at its bottom key: the cutoff as set there; before state version 7 it
+    pivoted at middle C, and older sounds' cutoff is lowered on loading to sound the same). VEL>:
+    full velocity = the sound as set, softer notes pushed away (as Vel>Filt / Vel>Amp). KEY>: C1 and
+    below nothing, the whole range two octaves up. The cutoff coefficient is
     computed exactly every 8 samples and ramped in between.
 - **Envelopes.** Two ADSRs, exponential segments, attack toward 1.3 and stopped at 1.0, times
   1 ms to 10 s. Retrigger restarts the attack from the current level (no reset to zero).
   Legato skips the retrigger. Env Reset (off by default) drops both envelopes to zero over ~2 ms
   before the attack, so every note hits the same.
-- **Voice.** A 16-note stack with last-note priority that returns to the held note. Glide is
+- **Voice.** A 16-note stack that returns to the held note. Mono: **Note Priority** (Settings, CC 60):
+  Last (the default), Low (a Minimoog's: notes pressed above a held low one don't sound or retrigger)
+  or High; Duo and Para assign their own way. **Amp Loop / Filt Loop** (Shift + A / F Release, CC
+  61 / 62, Sub 37 style): held, once the decay is where its knob time ends (-26 dB of the way to
+  sustain), the attack starts again from there; sustain at the top: nothing to loop. Glide is
   exponential in pitch. Velocity can modulate the filter and the amp.
 - **Output.** A DC blocker, the VCA, a level control and a gentle soft clip; mono duplicated
   to L and R as int16.
@@ -140,9 +149,53 @@ Acceptance:
 
 ## Modulation (added 2026-12-11)
 
-Page **Modulation**: LFO Rate (Time: 0.05 Hz–1 kHz, the curve as before up to 5 Hz, then bending into audio rate; Tempo: 4 bars–1/32), LFO Wave (Tri, Saw, Square, S&H), Vibrato (±12 st at full),
+Against Diva (2026-12-15; Diva's Minimoog patch, Triple VCO + Ladder, Divine, rendered by script
+beside Moono, never shipped): the ladder's small-signal response already matched (slope, bass loss,
+peak), but a full-level oscillator overdrove it, so high resonance spread over two harmonics that beat
+once a cycle (heard: "struggling to establish the note"). Three changes, picked by ear ("much closer",
+"all better"): the mixer into the ladder 7 dB lower (LADDER_IN 0.55 -> 0.2475; the output takes it
+back, presets within +-0.7 dB rms); Resonance's top spread out (`moono_res_k`: 4.6 x the knob to 8,
+the singing range 8..9.5, k 3.68..4.0, self-oscillation only in the last half step, pulled into tune
+within 6 cents to 1.3 kHz, was 40-45 flat; state 8 moves older sounds' knob to the same loop gain);
+an 18 Hz one-pole coupling between mixer and ladder, as a Minimoog's, so the saw's ramp curves after
+each reset (crest at C1 2.25 -> 3.06, Diva 3.16): peaks up to 2 dB higher, Long Pluck's level .741 -> .68.
+Osc Reset clears the coupling too. CPU +2 %.
+Since 2026-12-19 squares, pulses and the square Subs have their own coupling at 5 Hz and their edges
+rounded (two poles, 15.6 kHz), as a Moog Grandmother's; the rest's is 23 Hz with the DC blocker at 3 (was 18 and 8: the same saw).
+The loudness contour falls to silence aiming 0.15 under it, and stops there (a Mother-32's): notes end.
+
+FX page (2026-12-15, was DELAY): the delay plus **COMP** and **COLR**, after the VCA, before the
+delay (moono_delay.c `mglue_*`), one knob each, the rest worked out from the sound (user: "too many
+controls"; a day as Session knobs on seque's bus, then each Moono's own). COMP: VCA-style, RMS (10
+ms) and a peak ear beside it (a note from silence heard at once), soft knee, threshold -6 .. -30 dB
+and ratio 1:1 .. 4:1 with the knob, the detector without the deep lows (90 Hz, 12 dB/oct). How sharp
+the sound's fronts are (a 0.5 ms against a 6 ms envelope, held over the recent notes) sets the
+attack (1 .. 30 ms) and how far above the dry sound anything may go (+1.5 dB a pad or a lead, +4 a
+pluck: its punch). Release AUTO (80 ms, a slow 0.4 s / 1.5 s stage once it keeps working). Make-up:
+the curve at the sound's own average level (~0.3 s, kept through silence), moving as the reduction
+does. Measured on the presets: level within 3 dB at any COMP. COLR: a transformer's iron, the lows
+(one-pole, 220 Hz) through tanh (at the top, the strength picked on Round Bass and Slow Pad); the
+share of the sound that's low end (~0.3 s) decides whether the core reaches the mids too (flux =
+the signal integrated, saturating, its loss differentiated back; Glide Lead .11, Duo Lead .16,
+Long Pluck .26: yes; Para Keys .45, Slow Pad .46, Round Bass .92: no; between .28 and .43 a blend),
+as picked by ear on each preset against tube and tape. Both settings glide (20 ms); both 0: untouched.
+**COLR has no control any more** (user 2026-12-19: no knob, no CC 59; the engine's stays, at 0). CC 58 COMP. **REL** (Shift + COMP, CC 63, user: "release brought back"): 0 AUTO (80 ms and the slow stage), else a single 40 ms .. 1.2 s release. Make-up matches plus 0.5 .. 3 dB with COMP (user: "still not enough makeup"): presets +1.2 .. +1.5 dB at 50, +1.3 .. +2.6 at 100. A peak guard (user: it "clips easily"): no more than 1 dB over the dry sound's recent peak (~0.3 s) where it's at its peak, the body gets the make-up; at a note's very front a soft ceiling there (and under 0.95): peaks within +1 dB of dry.
+
+Pages (2026-12-14, in the order played): MAIN (BRIT, LEN, drive, sub; filter decay,
+env amount, cutoff, emphasis, as Dromo's VCF row: 2026-12-19), ENV, OSC, FILTER (filter FM, its source, the noise's colour,
+pressure; keytrack, Grit / Clean, cutoff, emphasis), FX (in seque by mode button 3 only), LFO, MISC (glide, Age, MOD>, velocity to filter / amp, VEL>, KEY>).
+THIK is gone (Drive does it). Filter FM's **source** (Osc 2 / Noise / Both, CC 56): the noise is white
+through a one-pole (20 Hz .. 20 kHz, **Noise Colour**, CC 57), at the base rate, scaled back to a saw's
+RMS whatever its colour, so Colour changes the character and not the depth; Both: each at 0.7.
+LFO page (was **Modulation**): LFO Rate (Time: 0.05 Hz–1 kHz, the curve as before up to 5 Hz, then bending into audio rate; Tempo: 4 bars–1/32), LFO Wave (Tri, Saw, Square, S&H), Vibrato (±12 st at full),
 LFO > Filter (±5 oct at full), LFO Delay (fade-in after each new note, up to ~3 s), **LFO>** (the
-LFO on a control from a list, up to its whole range; Shift + turn picks it), **MOD>** (the mod wheel
+LFO on a control from a list, up to its whole range; Shift + turn picks it; after Tune: Filter FM
+(Osc 2 > Filter's depth), Delay Time, Delay Fdbk, Age and Delay L:R. Age is read before the LFO runs and the
+delay after the engine, so those four take the LFO's offset kept from the tick (moono_fx_params
+hands the delay its parameters with it); Delay Time glides as a turned knob does (~0.25 s), so a
+slow LFO warbles and a fast one barely moves it. On a pitch (Tune, Osc 2 Tune) LFO>, MOD>, VEL> and KEY>
+square their amount (a x |a|): 0.1 of 5 is 2 cents, 5 still the whole 48 semitones. MOD> adds Filter FM; VEL> / KEY> add Filter FM,
+Filter Decay and Amp Decay), **MOD>** (the mod wheel
 CC1, or pressure, likewise; on LFO Amt it scales the LFO), Pressure > Filter (up to +6 oct).
 (Mod Control, gone 2026-12-12: an old sound's Wheel / Pressure loads as MOD> on LFO Amt at +5 from
 that source; Off zeroes Vibrato and LFO>Filt.) LFO Polarity and MOD Source: MENU > Settings.

@@ -27,6 +27,8 @@ typedef struct {
     float ab[3], ab_c[3], ab_u[3];
     float cdump;             /* the reset's drop to zero, ~2 ms */
     float dshape;            /* decay shape: how much faster it falls near the peak (0..12) */
+    int   loop;              /* Loop (Sub 37 style): held, once the decay has reached the sustain level, attack again */
+    float under, fall;       /* falling to silence, how far under it it aims (0: never quite there), and the rate that keeps its half-way time */
 } moono_env_t;
 
 typedef struct {
@@ -37,7 +39,7 @@ typedef struct {
 typedef struct {
     /* parameters, raw and smoothed */
     float p[MP_COUNT];
-    float s_cut, s_emph, s_contour, s_drive, s_tune, s_pw, s_bc, s_level;
+    float s_cut, s_emph, s_contour, s_drive, s_tune, s_pw, s_pw2, s_bc, s_level;
     float s_l1, s_l2, s_lsub, s_lnoise;
     float smooth_a;
     float k_cut, k_emph, k_contour, k_drive;   /* first stage of the knob glide (two-pole) */
@@ -52,6 +54,7 @@ typedef struct {
     int   nstack;
     int   gate;
     float vel;
+    float vel_s, vel_g, vel_c, vel_cs; int vel_snap;   /* velocity glided (~2 ms) when a note lands on one still sounding */
     float pitch, pitch_target, glide_coef;   /* MIDI note numbers, fractional (Osc 1's; Mono: both) */
     /* Duo / Para: Osc 2's own note; Para: each oscillator's note (-1: released, fading), when it
      * took it (the oldest is the one a third note takes), its gate's gain; the keytracked note */
@@ -69,6 +72,7 @@ typedef struct {
     float bpm;                                /* the host's tempo */
     double beat;                              /* beats since transport start, < 0 = stopped */
     uint32_t lfo_rng;                         /* its own, so the drift is the same with or without it */
+    uint32_t fm_rng;                          /* filter FM's noise: its own too */
     float lfo_fade;                           /* 0..1, the LFO Fade's level since the last trigger */
     /* audio rate (free, above LFO_FAST_HZ): the LFO runs per sample, on pitch and cutoff directly */
     int   lfo_fast;
@@ -79,6 +83,10 @@ typedef struct {
     float *mod_ptr[2], mod_d[2];
     int   lmod_id;                            /* LFO>'s control when it runs per sample (PW / Level), else -1 */
     float lmod_amt;
+    /* LFO> on a control read outside the tick's push (Age: read before the LFO; the delay: after
+     * the engine): its offset, engine units, kept until the next tick */
+    int   lout_id;                            /* MP_AGE / MP_DLY_TIME / MP_DLY_FDBK / MP_DLY_SPACE, else -1 */
+    float lout_d;
     float press, s_press;                     /* pad pressure 0..1: as received, smoothed */
     float wheel, s_wheel;                     /* mod wheel 0..1: as received, smoothed */
     float smooth_m;                           /* their smoothing (aftertouch arrives in 7-bit steps) */
@@ -99,6 +107,7 @@ typedef struct {
     float sub, sub2;                          /* sub flip-flops: an octave down, two octaves down */
     uint32_t rng;
     float noise_lp;
+    float fm_nz;                              /* filter FM's noise: white, coloured by its one-pole */
 
     /* ladder */
     float G[4], dG[4];                         /* per-stage coefficient, ramped per OS sample */
@@ -109,6 +118,8 @@ typedef struct {
     /* output */
     moono_hb_t hb[2];
     float dc_x, dc_y, dc_a;
+    float ac_x, ac_y, ac_a;      /* the oscillators' coupling into the ladder (AC_HZ) */
+    float sq_x, sq_y, sq_a, sq_c, sq_e[6];   /* the squares' own (SQ_HZ), and their edges (SQ_TOP_HZ) */
 
     float outq[MOONO_CTRL];
     int   outq_n, outq_pos;
@@ -129,8 +140,24 @@ void  moono_pressure(moono_t *m, float v);      /* pad pressure 0..1 */
 void  moono_modwheel(moono_t *m, float v);      /* mod wheel 0..1 */
 int   moono_sounding_note(const moono_t *m);    /* the note being played, or -1 */
 void  moono_render(moono_t *m, float *out, int frames);   /* mono, overwrites */
+/* the parameters the delay should use after moono_render: m->p with LFO> on Delay Time / Feedback / L:R
+ * applied (into q, MP_COUNT long); returns q */
+const float *moono_fx_params(const moono_t *m, float *q);
 /* the host's tempo and transport, once a block before moono_render: beat < 0 when stopped */
 void  moono_tempo(moono_t *m, float bpm, double beat);
+/* the ladder's loop gain for Resonance e (0..1; it self-oscillates past 4). As it was (4.6 e) up to 8;
+ * 8..9.5 the singing range (3.68..4.0: Diva's 85 measured at 9.3..9.5, user 2026-12-15); the last half
+ * step self-oscillates (was everything past 8.7). State 8 moves older sounds' Resonance to match. */
+static inline float moono_res_k(float e) {
+    if (e <= 0.8f) return e * 4.6f;
+    if (e <= 0.95f) return 3.68f + (e - 0.8f) * (0.32f / 0.15f);
+    return 4.0f + (e - 0.95f) * (0.6f / 0.05f);
+}
+static inline float moono_res_from_k(float k) {         /* its inverse (k 0..4.6 -> e 0..1) */
+    if (k <= 3.68f) return k / 4.6f;
+    if (k <= 4.0f) return 0.8f + (k - 3.68f) * (0.15f / 0.32f);
+    return k >= 4.6f ? 1.0f : 0.95f + (k - 4.0f) * (0.05f / 0.6f);
+}
 float moono_lfo_value(const moono_t *m);       /* the LFO now, -1..1 (for a pulsing knob ring) */
 
 /* helpers for hosts: set by key, with a number or an option label; returns 0 if unknown */

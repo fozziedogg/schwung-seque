@@ -18,7 +18,7 @@ const WORDS = {
     MS: "milliseconds", DB: "decibels", OCT: "octave", OCTS: "octaves", BPM: "B P M", INF: "infinite", ST: "semitones",
     EVOL: "evolve", SHIZ: "shizzle", HUM: "hum", MUT: "mutate", VELO: "velocity", VEL: "velocity", LEN: "length",
     RATCH: "ratchet", PROB: "probability", COND: "condition", NUDG: "nudge", STRM: "strum", ROT: "rotate",
-    LFO: "L F O", CC: "C C", USB: "U S B", MEL: "melodic", PERC: "percussion", DIR: "direction",
+    LFO: "L F O", CC: "C C", USB: "U S B", MEL: "melodic", PERC: "percussion", DIR: "direction", TRNSP: "transpose", KB: "keyboard",
     ARP: "arp", GEN: "gen", POLY: "poly", OFF: "off", ON: "on",
 };
 

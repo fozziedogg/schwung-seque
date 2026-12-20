@@ -117,6 +117,16 @@
       <button id="edadd">+ Parameter</button>
       <span class="note" id="edinfo"></span>
     </div>
+    <h3>Drum pads <small class="dim">for a drum machine: a USB track of Type KIT on this device lays its pads out in this order, named on screen</small></h3>
+    <table>
+      <thead><tr><th>Pad</th><th>Short</th><th>Name</th><th>Note</th><th></th></tr></thead>
+      <tbody id="eddrums"></tbody>
+    </table>
+    <div class="row">
+      <button id="eddrumadd">+ Drum</button>
+      <button id="eddrumgm">GM drums</button>
+      <span class="note">Pad 1 is the bottom left, then along and up, as on the Move. Up to 16; each note once.</span>
+    </div>
   </div>
 </section>
 
@@ -320,7 +330,9 @@
       return { short: x[0], name: x[1], cc: x[2], ch, kind, min: spec.min ?? "", max: spec.max ?? "", unit: spec.unit || "",
                opts: (spec.opts || []).join(", "), at: (spec.at || []).join(", "), def: spec.def ?? "", sec: spec.sec || "" };
     });
-    draft = { editId, id: entry.id || "", name: entry.name || "", on: entry.on || "usb", rows, knobs: (entry.knobs || []).slice(0, 8), drums: entry.drums || null };
+    const drums = (entry.drums || []).map((x) => (Array.isArray(x) ? { short: x[0], name: x[1], note: x[2] } : { short: x.short, name: x.name, note: x.note }));
+    draft = { editId, id: entry.id || "", name: entry.name || "", on: entry.on || "usb", rows, knobs: (entry.knobs || []).slice(0, 8), drums };
+    confirmGm = false;
     $("ed").classList.remove("hidden"); $("edreplace").classList.add("hidden");
     $("edtitle").textContent = editId ? "Edit" : "New device";
     $("edname").value = draft.name; $("edon").value = draft.on;
@@ -339,6 +351,44 @@
     draft.rows.push({ short: "P" + (draft.rows.length + 1), name: "PARAM " + (draft.rows.length + 1), cc, ch: "", kind: "plain", min: "", max: "", unit: "", opts: "", at: "", def: "", sec: last ? last.sec : "" });
     renderEditor();
   };
+
+  /* the drum pads: [{ short, name, note }], pad 1 the bottom left */
+  const GM_DRUMS = [["BD", "KICK", 36], ["SD", "SNARE", 38], ["CP", "CLAP", 39], ["RS", "RIM", 37],
+                    ["CH", "CLOSED HAT", 42], ["PH", "PEDAL HAT", 44], ["OH", "OPEN HAT", 46], ["TAMB", "TAMBOURINE", 54],
+                    ["LT", "LOW TOM", 41], ["MT", "MID TOM", 45], ["HT", "HIGH TOM", 48], ["CB", "COWBELL", 56],
+                    ["CR", "CRASH", 49], ["RD", "RIDE", 51], ["CL", "CLAVES", 75], ["MA", "MARACAS", 70]];
+  $("eddrumadd").onclick = () => {
+    if (draft.drums.length >= 16) return say("16 drums at most: one a pad.", true);
+    const used = new Set(draft.drums.map((d) => Number(d.note)));
+    let note = 36; while (used.has(note) && note < 127) note++;
+    const n = draft.drums.length + 1;
+    draft.drums.push({ short: "D" + n, name: "DRUM " + n, note });
+    renderDrums();
+  };
+  $("eddrumgm").onclick = () => {
+    if (draft.drums.length && !confirmGm) { confirmGm = true; return say("Click GM drums again to replace the " + draft.drums.length + " drums here.", true); }
+    confirmGm = false;
+    draft.drums = GM_DRUMS.map(([short, name, note]) => ({ short, name, note }));
+    renderDrums(); say("General MIDI drums: check the notes against your drum machine's chart.");
+  };
+  let confirmGm = false;
+  function renderDrums() {
+    const tb = $("eddrums"); tb.textContent = "";
+    draft.drums.forEach((d, i) => {
+      const move = (to) => { const [x] = draft.drums.splice(i, 1); draft.drums.splice(to, 0, x); renderDrums(); };
+      tb.append(el("tr", {},
+        el("td", { className: "dim", textContent: String(i + 1) }),
+        el("td", {}, inp(d, "short", "w4 mono up", 4, true)),
+        el("td", {}, inp(d, "name", "w14 mono up", 14, true)),
+        el("td", {}, inp(d, "note", "w3", 3)),
+        el("td", {}, btn("↑", () => i && move(i - 1)), btn("↓", () => i < draft.drums.length - 1 && move(i + 1)),
+                     btn("✕", () => { draft.drums.splice(i, 1); renderDrums(); }))));
+    });
+    renderInfo();
+  }
+  function renderInfo() {
+    $("edinfo").textContent = draft.rows.length + " parameters" + (draft.drums.length ? " · " + draft.drums.length + " drum pads" : "") + ". Ch blank = the track's channel.";
+  }
 
   function inp(row, key, cls, max, up) {
     const i = el("input", { className: cls, value: row[key], maxLength: max || 40 });
@@ -374,7 +424,7 @@
         el("td", {}, btn("✕", () => { draft.rows.splice(i, 1); renderEditor(); }))));
     });
     renderKnobs();
-    $("edinfo").textContent = draft.rows.length + " parameters" + (draft.drums && draft.drums.length ? " · " + draft.drums.length + " drum names kept" : "") + ". Ch blank = the track's channel.";
+    renderDrums();
   }
   function renderKnobs() {
     const box = $("edknobs"); box.textContent = "";
@@ -429,11 +479,20 @@
       if (Object.keys(v).length) row.push(v);
       params.push(row);
     }
-    if (!params.length && !(draft.drums && draft.drums.length)) return { err: "It needs at least one parameter." };
+    const drums = [], notes = new Set();
+    for (const [i, d] of draft.drums.entries()) {
+      const where = "Drum pad " + (i + 1) + " (" + (d.short || "?") + "): ";
+      const short = cleanText(d.short, 4).trim(), dname = cleanText(d.name, 14).trim(), note = num(d.note);
+      if (!short || !dname) return { err: where + "it needs a short name and a name." };
+      if (!Number.isInteger(note) || note < 0 || note > 127) return { err: where + "note is 0-127." };
+      if (notes.has(note)) return { err: where + "another pad plays note " + note + "." };
+      notes.add(note); drums.push([short, dname, note]);
+    }
+    if (!params.length && !drums.length) return { err: "It needs at least one parameter or drum pad." };
     const e = { name, params, knobs: draft.knobs.filter((k) => k && shorts.has(k)) };
     if (draft.id) e.id = draft.id;
     if (draft.on === "move") e.on = "move";
-    if (draft.drums && draft.drums.length) e.drums = draft.drums;
+    if (drums.length) e.drums = drums;
     return { entry: e };
   }
   function save(replace) {

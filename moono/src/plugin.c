@@ -19,6 +19,7 @@
 #include "../dsp/moono_dsp.h"
 #include "../dsp/moono_cc.h"
 #include "../dsp/moono_delay.h"
+#include "../dsp/dfam.h"
 
 #define MODULE_ID "moono"
 
@@ -47,6 +48,7 @@ static const panel_t PANEL[] = {
     { "osc2_wave", "Osc 2 Wave",   "Wave 2", K_ENUM,    MP_OSC2_WAVE, "{\"kind\":\"waveform\"}" },
     { "osc2_tune", "Osc 2 Tune",   "Tune 2", K_SEMIS,   MP_OSC2_TUNE, NULL },
     { "pw",        "Osc 1 Pulse Width", "PW 1", K_DIAL, MP_PW, NULL },
+    { "pw2",       "Osc 2 Pulse Width", "PW 2", K_DIAL, MP_PW2, NULL },
     { "osc1_lvl",  "Osc 1 Level",  "Osc 1",  K_DIAL,    MP_OSC1_LVL, NULL },
     { "osc2_lvl",  "Osc 2 Level",  "Osc 2",  K_DIAL,    MP_OSC2_LVL, NULL },
     { "sub_lvl",   "Sub Level",    "Sub",    K_DIAL,    MP_SUB_LVL, NULL },
@@ -56,8 +58,10 @@ static const panel_t PANEL[] = {
     { "osc_sync",  "Osc Sync",     "Sync",   K_ENUM,    MP_OSC_SYNC, "{\"kind\":\"switch\"}" },
     { "osc2_lo",   "Osc 2 Lo",     "Lo 2",   K_ENUM,    MP_OSC2_LO, "{\"kind\":\"switch\"}" },
     { "osc2_ffm",  "Osc 2 > Filter", "2>Filt", K_DIAL,  MP_OSC2_FFM, NULL },
+    { "ffm_src",   "Filter FM Source", "FMSrc", K_ENUM, MP_FFM_SRC, NULL },
+    { "ffm_ncol",  "FM Noise Colour", "FMCol", K_DIAL,  MP_FFM_NCOL, NULL },
     { "bass_comp", "Bass Comp",    "BassC",  K_DIAL,    MP_BASS_COMP, NULL },
-    { "level",     "Level",        "Level",  K_DIAL,    MP_LEVEL, "{\"kind\":\"fader\"}" },
+    { "level",     "Volume",       "Volume",  K_DIAL,    MP_LEVEL, "{\"kind\":\"fader\"}" },
     { "f_attack",  "Filter Attack",  "Attack",  K_DIAL, MP_F_ATTACK, "{\"group\":\"fenv\",\"role\":\"attack\"}" },
     { "f_decay",   "Filter Decay",   "F Decay", K_DIAL, MP_F_DECAY, "{\"group\":\"fenv\",\"role\":\"decay\"}" },
     { "f_sustain", "Filter Sustain", "Sustain", K_DIAL, MP_F_SUSTAIN, "{\"group\":\"fenv\",\"role\":\"sustain\"}" },
@@ -70,6 +74,9 @@ static const panel_t PANEL[] = {
     { "vel_filt",  "Velocity > Filter", "Vel>F", K_DIAL, MP_VEL_FILT, "false" },
     { "vel_amp",   "Velocity > Amp",    "Vel>A", K_DIAL, MP_VEL_AMP, "false" },
     { "legato",    "Legato",       "Legato", K_ENUM,    MP_LEGATO, "{\"kind\":\"switch\"}" },
+    { "prio",      "Note Priority","Prio",   K_ENUM,    MP_PRIO, "false" },
+    { "a_loop",    "Amp Loop",     "aLoop",  K_ENUM,    MP_A_LOOP, "{\"kind\":\"switch\"}" },
+    { "f_loop",    "Filt Loop",    "fLoop",  K_ENUM,    MP_F_LOOP, "{\"kind\":\"switch\"}" },
     { "env_reset", "Amp Reset",    "aReset", K_ENUM,    MP_ENV_RESET, "{\"kind\":\"switch\"}" },
     { "f_reset",   "Filt Reset",   "fReset", K_ENUM,    MP_F_RESET, "{\"kind\":\"switch\"}" },
     { "osc_reset", "Osc Reset",    "oReset", K_ENUM,    MP_OSC_RESET, "{\"kind\":\"switch\"}" },
@@ -102,7 +109,12 @@ static const panel_t PANEL[] = {
     { "dly_space", "L:R Ratio",    "LRRat",  K_BIPOLAR, MP_DLY_SPACE, NULL },
     { "dly_ping",  "Ping Pong",    "PingPg", K_ENUM,    MP_DLY_PING, "{\"kind\":\"switch\"}" },
     { "dly_mix",   "Delay Mix",    "DMix",   K_DIAL,    MP_DLY_MIX, NULL },
+    { "comp",      "Comp",         "Comp",   K_DIAL,    MP_COMP, NULL },
+    { "comp_rel",  "Comp Release", "Rel",    K_DIAL,    MP_COMP_REL, NULL },
     { "dly_mode",  "Delay Mix Mode", "DMode", K_ENUM,   MP_DLY_MODE, "true" },
+    { "dly_type",  "Delay Type",   "DType",  K_ENUM,    MP_DLY_TYPE, "true" },
+    { "spr_mix",   "Spring Reverb", "Sprng", K_DIAL,    MP_SPR_MIX, NULL },   /* (heard in seque: its mixer has the tanks) */
+    { "spr_type",  "Spring Size",  "SprSz",  K_ENUM,    MP_SPR_TYPE, "true" },
     { "cpu",       "CPU",          "CPU",    K_READOUT, -1, NULL },
 };
 #define NPANEL ((int)(sizeof PANEL / sizeof PANEL[0]))
@@ -114,12 +126,14 @@ static const char *const FILTER_OPTS[] = { "Clean", "Grit" };
 
 /* (level key, page name, knobs 1-8) */
 typedef struct { const char *key, *name; const char *knobs[8]; } page_t;
-static const char *const ROOT_KNOBS[8] = { "cutoff", "emphasis", "contour", "f_decay", "glide", "age", "drive", "level" };
+static const char *const ROOT_KNOBS[8] = { "glide", "age", "drive", "sub_lvl", "f_decay", "contour", "cutoff", "emphasis" };
 static const page_t PAGES[] = {   /* the same pages as ui/pages.mjs (PLAY is the root); NULL = a blank knob */
     { "env",   "Env",   { "a_attack", "a_decay", "a_sustain", "a_release", "f_attack", "f_decay", "f_sustain", "f_release" } },
-    { "osc",   "Osc",   { "osc1_wave", "osc1_lvl", "pw", "osc2_wave", "osc2_lvl", "osc2_tune", "sub_lvl", "noise_lvl" } },
-    { "mod",   "Mod",   { "lfo_wave", "lfo_rate", "lfo_trig", "lfo_fade", "lfo_amt", "mod_amt", "lfo_pitch", "lfo_filt" } },
-    { "delay", "Delay", { "dly_time", "dly_fdbk", "dly_tone", "dly_space", NULL, NULL, NULL, "dly_mix" } },
+    { "osc",   "Osc",   { "osc1_lvl", "pitch", "pw", "sub_lvl", "osc2_lvl", "osc2_tune", "pw2", "noise_lvl" } },
+    { "filter","Filter",{ "osc2_ffm", "ffm_src", "ffm_ncol", "press_filt", "keytrack", "filter", "cutoff", "emphasis" } },
+    { "fx", "FX", { "dly_time", "dly_fdbk", "dly_tone", "dly_space", "dly_mix", "comp", "spr_mix", "level" } },
+    { "mod",   "LFO",   { "lfo_wave", "lfo_rate", "lfo_trig", "lfo_fade", "lfo_amt", NULL, "lfo_pitch", "lfo_filt" } },
+    { "misc",  "Misc",  { "glide", "age", "mod_amt", NULL, "vel_filt", "vel_amp", NULL, NULL } },   /* (VEL>, KEY>: seque's screen) */
 };
 #define NPAGES ((int)(sizeof PAGES / sizeof PAGES[0]))
 
@@ -128,38 +142,39 @@ static const page_t PAGES[] = {   /* the same pages as ui/pages.mjs (PLAY is the
 typedef struct { const char *name; const char *state; } preset_t;
 /* Engine units (0..1, an option's index); what isn't listed is the default (dsp/params.h: Init's
  * sound). Tuned on the Move by the user and locked (2026-12-12); Dub Stab and Acid Echo dropped.
+ * Levels: peaks as before Bass Comp started at 10 (2026-12-19).
  * Osc 1 and 2 at the same level in all (their default, 0.8). Filter (2026-12-13): Grit is the
  * default; Long Pluck, Slow Pad, Duo Lead and Para Keys keep Clean, as tuned (filter=1). */
 static const preset_t PRESETS[] = {
     { "Init", "" },
     /* a ringing pluck, a synced echo opening out */
     { "Long Pluck", "filter=1;cutoff=.55;emphasis=.2;contour=.55;drive=.25;sub_wave=0;f_decay=.5;f_sustain=.1;"
-                    "a_decay=.55;a_sustain=0;a_release=.565;level=.741;lfo_rate=.7;lfo_sync=0;press_filt=.4;"
+                    "a_decay=.55;a_sustain=0;a_release=.565;level=.603;lfo_rate=.7;lfo_sync=0;press_filt=.4;"
                     "dly_time=.16667;dly_fdbk=.375;dly_tone=.063;dly_space=.62;dly_mix=.485;osc_reset=1" },
     /* saw and square an octave down, a sine sub, a little drive: dry, for the low end */
     { "Round Bass", "cutoff=.425;emphasis=.315;contour=.43;drive=.285;osc2_wave=2;osc2_tune=.25;"
                     "sub_lvl=.515;f_attack=.02;f_decay=.3;f_sustain=0;a_attack=.19;a_decay=.4;a_sustain=.7;"
-                    "a_release=.475;keytrack=.46;vel_filt=.305;vel_amp=.135;age=.4;level=.648;lfo_rate=.7;lfo_sync=0;"
+                    "a_release=.475;keytrack=.46;vel_filt=.305;vel_amp=.135;age=.4;level=.545;lfo_rate=.7;lfo_sync=0;"
                     "dly_time=.555;dly_sync=0" },
     /* two saws a few cents apart, glide, a vibrato that fades in; a free echo, wide */
-    { "Glide Lead", "level=.676;cutoff=.7;emphasis=.26;contour=.35;drive=.25;glide=.68;osc2_tune=.50208;sub_wave=0;"
+    { "Glide Lead", "level=.582;cutoff=.7;emphasis=.26;contour=.35;drive=.25;glide=.68;osc2_tune=.50208;sub_wave=0;"
                     "f_attack=.1;f_decay=.45;f_sustain=.5;a_sustain=.9;a_release=.25;vel_amp=0;legato=1;age=.48;"
                     "lfo_rate=.714;lfo_sync=0;lfo_pitch=.07;lfo_fade=.3;press_filt=.435;dly_time=.605;dly_sync=0;"
                     "dly_fdbk=.215;dly_tone=.106;dly_space=.705;dly_mix=.51" },
     /* slow in, slow out, mellow; a long dark echo */
-    { "Slow Pad", "filter=1;level=.648;cutoff=.46;emphasis=.1;contour=.74;drive=.25;osc1_wave=0;osc2_tune=.49792;"
+    { "Slow Pad", "filter=1;level=.605;cutoff=.46;emphasis=.1;contour=.74;drive=.25;osc1_wave=0;osc2_tune=.49792;"
                   "sub_wave=0;f_attack=.935;f_decay=.835;f_sustain=.8;a_attack=.815;a_sustain=.85;a_release=.55;"
                   "f_reset=1;age=.4;lfo_rate=.25;lfo_sync=0;lfo_filt=.38;press_filt=.41;dly_time=.8;dly_sync=0;"
                   "dly_fdbk=.55;dly_tone=.164;dly_space=.35;dly_mix=.61" },
     /* Duo: two saws a few cents apart, each gliding to its own note, legato; hold one pad, play
      * the other over it (Osc 2's tuning applies to its note: unison here) */
-    { "Duo Lead", "filter=1;voice=1;level=.7;osc2_tune=.50208;cutoff=.58;emphasis=.3;contour=.4;drive=.3;"
+    { "Duo Lead", "filter=1;voice=1;level=.599;osc2_tune=.50208;cutoff=.58;emphasis=.3;contour=.4;drive=.3;"
                   "f_attack=.05;f_decay=.45;f_sustain=.45;a_sustain=.9;a_release=.3;glide=.4;legato=1;"
                   "age=.35;lfo_rate=.7;lfo_sync=0;lfo_pitch=.05;lfo_fade=.3;press_filt=.4;"
                   "dly_fdbk=.3;dly_tone=.3;dly_mix=.35" },
     /* Para: a square and a saw, each pad struck and let go on its own (a let-go note fades at
      * A Release); a soft keyboard sound for two-note chords, a free echo, wide */
-    { "Para Keys", "filter=1;voice=2;level=.7;osc1_wave=2;osc2_wave=1;osc2_tune=.49896;cutoff=.5;emphasis=.15;"
+    { "Para Keys", "filter=1;voice=2;level=.635;osc1_wave=2;osc2_wave=1;osc2_tune=.49896;cutoff=.5;emphasis=.15;"
                    "contour=.45;f_decay=.5;f_sustain=.35;a_attack=.1;a_decay=.6;a_sustain=.7;a_release=.5;"
                    "keytrack=.5;age=.4;lfo_rate=.3;lfo_sync=0;lfo_filt=.1;press_filt=.4;"
                    "dly_sync=0;dly_time=.6;dly_fdbk=.35;dly_tone=.25;dly_space=.6;dly_mix=.45" },
@@ -175,10 +190,11 @@ static const preset_t PRESETS[] = {
  * a to b, written into the sound). Depths and ends in panel units. */
 enum { MACRO_NONE, MACRO_DELTA, MACRO_ABS, MACRO_VEL, MACRO_KEY };
 /* VEL> (MACRO_VEL): each note's velocity pushes one control by up to its whole range; KEY>
- * (MACRO_KEY): the note, from middle C, likewise (the whole range two octaves away). The knob
+ * (MACRO_KEY): the note, from C1 up, likewise (the whole range two octaves up). The knob
  * (-5..5, centre none) is how far and which way; these are the controls they may push. */
 static const char *const VEL_DESTS[] = { "contour", "emphasis", "pitch", "osc2_tune", "pw", "osc2_lvl",
-                                         "noise_lvl", "drive", "glide", "lfo_rate", "lfo_pitch" };
+                                         "noise_lvl", "drive", "glide", "lfo_rate", "lfo_pitch", "osc2_ffm",
+                                         "f_decay", "a_decay" };
 static int vel_dest(const char *key) {
     for (size_t k = 0; k < sizeof VEL_DESTS / sizeof *VEL_DESTS; k++) if (!strcmp(VEL_DESTS[k], key)) return 1;
     return 0;
@@ -186,20 +202,24 @@ static int vel_dest(const char *key) {
 typedef struct { const void *pp; float a, b; int up; } macro_tgt_t;
 typedef struct { int mode; char name[8]; int n; macro_tgt_t t[MACRO_T]; float val; } macro_t;
 /* knobs 1-4 out of the box (and after "factory"); 5-8 start empty */
-/* The macro knobs are fixed: 1-3 BRIT LEN THIK, 5 VEL>, 7 KEY> (seque 0.4: one of each; 4, 6, 8
+/* The macro knobs are fixed: 1-2 BRIT LEN (3, THIK, gone 2026-12-14), 5 VEL>, 7 KEY> (seque 0.4: one of each; 4, 6, 8
  * none, so a saved 6 or 8 loads as none). Only VEL> and KEY>'s control (Shift + turn) and every
  * knob's setting change; these are where they start. LEN leads with the amp (its ring: green). */
 static const char *const MACRO_FACTORY[NMACROS] = {
     "d|BRIT|cutoff:3|contour:1.5|emphasis:-1",
     "d|LEN|a_decay:3|f_decay:3|a_release:3|f_release:3",
-    "d|THIK|drive:4|age:3|bass_comp:2|osc2_tune:0.15:u|sub_lvl:4:u",
+    "",                                          /* (THIK, gone 2026-12-14: an old sound's loads as none) */
     "",
     "v|VEL>|contour", "", "k|KEY>|emphasis", "",
 };
-#define STATE_VERSION 6           /* 2: decay and release 5 ms .. 10 s (0.4.0); 3: decay shape turned down = percussive (0.6.2);
+#define STATE_VERSION 9           /* 2: decay and release 5 ms .. 10 s (0.4.0); 3: decay shape turned down = percussive (0.6.2);
                                    * 4: fixed macro knobs, VEL> on 5 (0.10);
                                    * 5: Delay Tone centred (seque 0.4.1);
-                                   * 6: Filter Grit the default (seque 0.6.2): older sounds were Clean */
+                                   * 6: Filter Grit the default (seque 0.6.2): older sounds were Clean;
+                                   * 7: keytracking from C1, not middle C: older sounds' cutoff lowered to match;
+                                   * 8: Resonance's top spread out (moono_res_k): older sounds keep their loop gain;
+                                   * 9: the DFAM's step pitches centred on the VCO's (0.5 = it), RANGE 1 .. 10 octaves: older ones as they were */
+#define PRESET_VERSION 6          /* the factory presets were voiced in version 6's units (migrated as they load) */
 #define FILTER_DEFAULT FILTER_STAGES   /* Grit (user 2026-12-13) */
 typedef struct {
     moono_t m;
@@ -215,6 +235,9 @@ typedef struct {
     float ovr[MP_COUNT], mlock[NMACROS];
     float vel;                    /* the last note's velocity, 0..1 (VEL>) */
     moono_delay_t dly;            /* the delay after the VCA (its buffers: ~2 MB, so it lives here) */
+    mglue_t glue;                 /* the FX page's COMP and COLR, before the delay */
+    int engine;                   /* 0 Moono, 1 the DFAM (moono/DFAM_PLAN.md): its voice and sequencer, Moono's FX after */
+    dfam_t df;
     float key;                    /* and its distance from middle C, in two-octave units (KEY>) */
     int mig_vel4;                 /* (a state before 4 had VEL> on knob 4: its setting goes to 5) */
     int mig_lfo_off;              /* (a state with Mod Ctrl Off: no LFO) */
@@ -299,7 +322,11 @@ static void macros_apply_at(inst_t *s, int snap) {
             const panel_t *pp = mc->t[0].pp;
             float lo, hi;
             panel_range(pp, &lo, &hi);
-            off[pp->id] += span_to_engine(pp, hi - lo) * (mv / 5.0f) * (mc->mode == MACRO_VEL ? s->vel : s->key);
+            /* on a pitch (Tune, Osc 2 Tune) the amount is squared: 0.1 a couple of cents, 5 the whole
+             * 48 semitones (straight, 0.1 was a semitone: user 2026-12-14, "too drastic") */
+            float a = mv / 5.0f;
+            if (pp->id == MP_PITCH || pp->id == MP_OSC2_TUNE) a *= fabsf(a);
+            off[pp->id] += span_to_engine(pp, hi - lo) * a * (mc->mode == MACRO_VEL ? s->vel : s->key);
             continue;
         }
         if (mc->mode != MACRO_DELTA) continue;
@@ -601,6 +628,92 @@ static int legacy_pair(inst_t *s, const char *key, float v) {
 }
 
 /* apply "key=value;key=value" in engine units; unknown keys are ignored */
+
+/* ---- the DFAM engine's keys (moono/DFAM_PLAN.md) -----------------------------------------------
+ * engine=dfam|moono; df_<control>=0..1 (its panel: dsp/dfam.h, DF_*); df_p1..8 / df_v1..8 the rows
+ * (0..1); df_m1..8 mutes; df_c<output>=<input> a cable (-1 none). df_start the step the song starts on (0..7).
+ * Actions: df_adv (+-1), df_jump k (and starts there from now on),
+ * df_hit, df_run, df_kill, df_strike "k vel". Reads: the same, and df_pos (the step playing), df_running. */
+static const char *const DF_KEYS[DF_COUNT] = { "vco_decay", "vco1_eg", "vco1_freq", "vco1_wave", "fm", "vco2_eg", "vco2_freq",
+    "vco2_wave", "sync", "seq_pmod", "vco1_lvl", "noise", "vco2_lvl", "cutoff", "res", "vcf_eg", "vcf_decay", "vcf_mod",
+    "vcf_mode", "vca_attack", "vca_decay", "volume", "tempo", "clock", "div", "loop", "range", "swing", "drive", "lfo_wave", "lfo_rate", "lfo_sync", "lfo_amt" };
+static void df_reset(inst_t *s) {
+    dfam_t *d = &s->df;
+    dfam_defaults(d->p);
+    for (int k = 0; k < 8; k++) { d->pitch[k] = 0.0f; d->vel[k] = 0.8f; d->mute[k] = 0; }
+    for (int o = 0; o < DFO_COUNT; o++) dfam_patch(d, o, -1);
+    d->start = 0;
+}
+static int df_param(const char *key) {
+    if (strncmp(key, "df_", 3)) return -1;
+    for (int i = 0; i < DF_COUNT; i++) if (!strcmp(key + 3, DF_KEYS[i])) return i;
+    return -1;
+}
+static int df_set(inst_t *s, const char *key, const char *val) {
+    dfam_t *d = &s->df;
+    if (!strcmp(key, "engine")) { s->engine = !strcmp(val, "dfam") || !strcmp(val, "1"); return 1; }
+    if (strncmp(key, "df_", 3)) return 0;
+    const float f = strtof(val, NULL);
+    const int i = df_param(key);
+    if (i >= 0) { if (isfinite(f)) d->p[i] = f; return 1; }
+    if (!strcmp(key, "df_start")) { if (f >= 0.0f && f <= 7.0f) d->start = (int)lrintf(f); return 1; }
+    const char c = key[3]; const int k = atoi(key + 4) - 1;
+    if ((c == 'p' || c == 'v' || c == 'm') && key[4] >= '1' && key[4] <= '8' && !key[5]) {
+        if (c == 'p') dfam_set_step(d, k, f, -1.0f); else if (c == 'v') dfam_set_step(d, k, -1.0f, f); else dfam_mute(d, k, f >= 0.5f);
+        return 1;
+    }
+    if (c == 'c' && key[4] >= '0' && key[4] <= '9' && !key[5]) { dfam_patch(d, key[4] - '0', (int)lrintf(f)); return 1; }
+    return 0;
+}
+static int df_action(inst_t *s, const char *key, const char *val) {
+    dfam_t *d = &s->df;
+    const int playing = g_host && g_host->get_beat_position && g_host->get_beat_position() >= 0.0;
+    if (!strcmp(key, "df_adv")) { dfam_advance(d, atoi(val) < 0 ? -1 : 1); return 1; }
+    if (!strcmp(key, "df_jump")) { dfam_tap(d, atoi(val)); return 1; }
+    if (!strcmp(key, "df_hit")) { dfam_hit(d); return 1; }
+    if (!strcmp(key, "df_kill")) { dfam_kill(d); moono_delay_kill(&s->dly); return 1; }   /* seque's Shift + Play: stopped, and silent */
+    if (!strcmp(key, "df_run")) { dfam_runstop(d, playing); return 1; }
+    if (!strcmp(key, "df_feel")) {                       /* the song's feel for Sync: "swing on amount len nud x32 vel x32" (seque) */
+        long a[68] = { 0 }; int n = 0; char *e; const char *c = val;
+        while (n < 68) { long x = strtol(c, &e, 10); if (e == c) break; a[n++] = x; c = e; }
+        int8_t nud[32], vel[32];
+        for (int i = 0; i < 32; i++) { nud[i] = (int8_t)(n > 4 + i ? a[4 + i] : 0); vel[i] = (int8_t)(n > 36 + i ? a[36 + i] : 0); }
+        if (n >= 4) dfam_feel(d, (int)a[0], (int)a[1], (int)a[2], (int)a[3], nud, vel);
+        return 1;
+    }
+    if (!strcmp(key, "df_strike")) {                     /* row 3: a step's velocity by the strike; stopped, heard */
+        int k = -1, play = 1; float v = 0.0f;   /* "k vel [play]": play 0 = only set it (pressure) */
+        if (sscanf(val, "%d %f %d", &k, &v, &play) >= 2 && k >= 0 && k < 8) { dfam_set_step(d, k, -1.0f, v); if (!playing && play) dfam_jump(d, k); }
+        return 1;
+    }
+    return 0;
+}
+/* -2: not the DFAM's */
+static int df_get(inst_t *s, const char *key, char *buf, int n) {
+    const dfam_t *d = &s->df;
+    if (!strcmp(key, "engine")) return snprintf(buf, (size_t)n, "%s", s->engine ? "dfam" : "moono");
+    if (strncmp(key, "df_", 3)) return -2;
+    if (!strcmp(key, "df_pos")) return snprintf(buf, (size_t)n, "%d", d->step);
+    if (!strcmp(key, "df_start")) return snprintf(buf, (size_t)n, "%d", d->start);
+    if (!strcmp(key, "df_running")) return snprintf(buf, (size_t)n, "%d", d->run);
+    const int i = df_param(key);
+    if (i >= 0) return snprintf(buf, (size_t)n, "%.5g", d->p[i]);   /* (5 digits: a fine turn is under a cent) */
+    const char c = key[3]; const int k = atoi(key + 4) - 1;
+    if ((c == 'p' || c == 'v' || c == 'm') && key[4] >= '1' && key[4] <= '8' && !key[5])
+        return snprintf(buf, (size_t)n, "%.5g", c == 'p' ? d->pitch[k] : c == 'v' ? d->vel[k] : (float)d->mute[k]);
+    if (c == 'c' && key[4] >= '0' && key[4] <= '9' && !key[5]) return snprintf(buf, (size_t)n, "%d", d->dest[key[4] - '0']);
+    return -1;
+}
+static int df_state(inst_t *s, char *buf, int n) {
+    const dfam_t *d = &s->df;
+    int w = snprintf(buf, (size_t)n, ";engine=dfam");
+    for (int i = 0; i < DF_COUNT && w < n; i++) w += snprintf(buf + w, (size_t)(n - w), ";df_%s=%.5g", DF_KEYS[i], d->p[i]);
+    for (int k = 0; k < 8 && w < n; k++) w += snprintf(buf + w, (size_t)(n - w), ";df_p%d=%.5g;df_v%d=%.4g;df_m%d=%d", k + 1, d->pitch[k], k + 1, d->vel[k], k + 1, d->mute[k]);
+    for (int o = 0; o < DFO_COUNT && w < n; o++) if (d->dest[o] >= 0) w += snprintf(buf + w, (size_t)(n - w), ";df_c%d=%d", o, d->dest[o]);
+    if (d->start && w < n) w += snprintf(buf + w, (size_t)(n - w), ";df_start=%d", d->start);
+    return w;
+}
+
 static void apply_pairs(inst_t *s, const char *str) {
     char key[32], val[32];
     const char *c = str;
@@ -633,6 +746,7 @@ static void apply_pairs(inst_t *s, const char *str) {
                     else if (i == 3 && s->mig_vel4) macro_turn(s, 4, strtof(val, NULL), 0);
                 } else macro_turn(s, i, strtof(val, NULL), 0);   /* (an absolute's controls are in the state) */
             }
+            else if (df_set(s, key, val)) { /* the DFAM's */ }
             else if (!legacy_pair(s, key, strtof(val, NULL))) {
                 int id = moono_param_index(key);
                 float f = strtof(val, NULL);
@@ -643,9 +757,29 @@ static void apply_pairs(inst_t *s, const char *str) {
         c = *end ? end + 1 : end;
     }
     if (s->mig_lfo_off) { pset(s, MP_LFO_PITCH, 0.0f); pset(s, MP_LFO_FILT, 0.0f); pset(s, MP_LFO_AMT, 0.5f); s->mig_lfo_off = 0; }
+    /* before 7, keytracking pivoted at middle C; from C1 (2 octaves lower) the same keytrack adds 2 x
+     * its reach in octaves at every note, so the cutoff (0..1 = 10 octaves) comes down by as much:
+     * the sound the same at every note */
+    if (s->state_ver < 7) {
+        const float kt = s->base[MP_KEYTRACK], r = kt + kt * kt * kt;
+        pset(s, MP_CUTOFF, fmaxf(0.0f, s->base[MP_CUTOFF] - 0.2f * r));
+    }
+    /* before 8, Resonance was 4.6 x the knob all the way (self-oscillating past 8.7): the same loop gain,
+     * on the new curve (below 8 nothing moves) */
+    if (s->state_ver < 8) pset(s, MP_EMPHASIS, moono_res_from_k(4.6f * s->base[MP_EMPHASIS]));
+    /* before 9, the DFAM's steps went up from the VCO's pitch (0 = it, 1 = RANGE's 1 .. 5 octaves up): now centred
+     * over twice the spread, so each sounds where it did and a knob's turn moves it as far as it did */
+    if (s->state_ver < 9 && s->engine) {
+        dfam_t *d = &s->df;
+        const float r_old = 1.0f + 4.0f * fminf(1.0f, fmaxf(0.0f, d->p[DF_RANGE]));
+        d->p[DF_RANGE] = (2.0f * r_old - 1.0f) / 9.0f;
+        for (int k = 0; k < 8; k++) d->pitch[k] = 0.5f + 0.5f * d->pitch[k];
+    }
 }
 
 static void reset_to_defaults(inst_t *s) {
+    s->engine = 0;                                             /* (a sound without engine=: Moono's) */
+    df_reset(s);
     s->mig_vel4 = 0;
     s->pname[0] = 0;
     for (int i = 0; i < MP_COUNT; i++) s->ovr[i] = NAN;      /* a new sound: no step holds a control */
@@ -667,7 +801,7 @@ static void snap_all(inst_t *s) { for (int id = 0; id < MP_COUNT; id++) push(s, 
 static void load_preset(inst_t *s, int i) {
     if (i < 0 || i >= NPRESETS) return;
     reset_to_defaults(s);
-    s->state_ver = STATE_VERSION;                /* presets are written in today's units */
+    s->state_ver = PRESET_VERSION;               /* presets: in the units they were voiced in */
     apply_pairs(s, PRESETS[i].state);
     s->preset = i;
     snap_all(s);
@@ -681,11 +815,13 @@ static void *v2_create(const char *module_dir, const char *json_defaults) {
     if (!s) return NULL;
     moono_init(&s->m, (float)MOVE_SAMPLE_RATE, 0x6d6f6f6eu);
     moono_delay_init(&s->dly, (float)MOVE_SAMPLE_RATE, 0x6d6f6f6eu);
+    mglue_init(&s->glue, (float)MOVE_SAMPLE_RATE);
+    dfam_init(&s->df, (float)MOVE_SAMPLE_RATE, 0x6466616du);
     moono_set(&s->m, MP_FILTER, FILTER_DEFAULT);
     moono_set(&s->m, MP_OVERSAMPLE, 2.0f);    /* 4x: Quality High (Normal, 2x, is the cheaper choice) */
     moono_set(&s->m, MP_PASSES, 0.0f);
     for (int i = 0; i < MP_COUNT; i++) { s->base[i] = moono_get(&s->m, i); s->ovr[i] = NAN; }
-    s->vel = 1.0f;
+    s->vel = 0.0f;                              /* (before a note: full velocity, the sound as set) */
     for (int i = 0; i < NMACROS; i++) s->mlock[i] = NAN;
     for (int i = 0; i < NMACROS; i++) macro_assign(s, i, MACRO_FACTORY[i]);
     build_contracts(s);
@@ -715,11 +851,19 @@ static void v2_midi(void *p, const uint8_t *msg, int len, int source) {
     inst_t *s = p;
     if (!s || len < 1 || source == MOVE_MIDI_SOURCE_TOUCH) return;
     uint8_t st = msg[0] & 0xF0;
+    if (s->engine) {                                     /* the DFAM: a key plays its voice at that note's pitch */
+        if (st == 0x90 && len >= 3 && msg[2]) dfam_key(&s->df, dfam_note_pitch(&s->df, msg[1] & 0x7F), (msg[2] & 0x7F) / 127.0f);
+        return;
+    }
     switch (st) {
     case 0x90:
         if (len >= 3 && msg[2]) {
-            s->vel = (msg[2] & 0x7F) / 127.0f;           /* VEL>, KEY>: this note's push, landed at once */
-            s->key = ((msg[1] & 0x7F) - 60) / 24.0f;
+            /* VEL>, KEY>: this note's push, landed at once. VEL>: full velocity = the sound as set, softer
+             * notes away from it (as VELF / VELA; was from velocity 0, so most of it pushed every note).
+             * KEY>: as a Minimoog's keyboard, from C1 (MIDI 36) up, none below; the whole range 2 octaves up */
+            s->vel = (msg[2] & 0x7F) / 127.0f - 1.0f;
+            int kn = (msg[1] & 0x7F) - 36;
+            s->key = (kn > 0 ? kn : 0) / 24.0f;
             for (int i = 0; i < NMACROS; i++)
                 if (s->macro[i].mode == MACRO_VEL || s->macro[i].mode == MACRO_KEY) { macros_apply_at(s, 1); break; }
             moono_note_on(&s->m, msg[1] & 0x7F, msg[2] & 0x7F);
@@ -764,12 +908,14 @@ static void v2_set(void *p, const char *key, const char *val) {
         reset_to_defaults(s);
         s->state_ver = 1;                        /* "moono=N" at its start says otherwise */
         pset(s, MP_FILTER, (float)FILTER_PAIR);  /* (an old sound: Clean) */
+        pset(s, MP_BASS_COMP, 0.30f);            /* (a sound without it: from when it started at 3) */
         apply_pairs(s, val);
         s->state_ver = STATE_VERSION;
         snap_all(s);
         return;
     }
     if (!strcmp(key, "preset")) { load_preset(s, atoi(val)); return; }
+    if (df_set(s, key, val) || df_action(s, key, val)) return;
     if (macro_index(key) >= 0) { slot_assign(s, macro_index(key), val); return; }
     if (macro_v_index(key) >= 0) {
         char *e;
@@ -856,6 +1002,7 @@ static int v2_get(void *p, const char *key, char *buf, int n) {
     }
     if (!strcmp(key, "lfo_value")) return snprintf(buf, (size_t)n, "%.3f", moono_lfo_value(&s->m));   /* the RATE ring */
     if (!strcmp(key, "cpu_peak")) return snprintf(buf, (size_t)n, "%.1f", s->cpu_peak_pct);
+    { int w = df_get(s, key, buf, n); if (w != -2) return w; }
     if (!strcmp(key, "state")) {
         int w = snprintf(buf, (size_t)n, "moono=%d;preset=%d", STATE_VERSION, s->preset);
         if (s->pname[0] && w < n) w += snprintf(buf + w, (size_t)(n - w), ";pname=%s", s->pname);
@@ -868,6 +1015,7 @@ static int v2_get(void *p, const char *key, char *buf, int n) {
             if (w < n) w += macro_format(s, i, buf + w, n - w);
             if (w < n) w += snprintf(buf + w, (size_t)(n - w), ";macro%d_v=%.4g", i + 1, s->macro[i].val);
         }
+        if (s->engine && w < n) w += df_state(s, buf + w, n - w);   /* the DFAM's voice, steps and cables */
         return w < n ? w : -1;
     }
     /* "live:<key>": what the engine plays, the delta macros included (the plain key: as set) */
@@ -905,11 +1053,21 @@ static void v2_render(void *p, int16_t *out, int frames) {
         double beat = g_host->get_beat_position ? g_host->get_beat_position() : -1.0;
         moono_tempo(&s->m, bpm, beat);
     }
+    float send[MOVE_FRAMES_PER_BLOCK];                                   /* (the DFAM's: what goes into the delay: dfam_send) */
     float mono[MOVE_FRAMES_PER_BLOCK], L[MOVE_FRAMES_PER_BLOCK], R[MOVE_FRAMES_PER_BLOCK];
     for (int done = 0; done < frames;) {
         int k = frames - done > MOVE_FRAMES_PER_BLOCK ? MOVE_FRAMES_PER_BLOCK : frames - done;
-        moono_render(&s->m, mono, k);
-        moono_delay_process(&s->dly, s->m.p, s->m.bpm, mono, L, R, k);   /* stereo from here */
+        float q[MP_COUNT];                                               /* (LFO> on the delay) */
+        if (s->engine) {                                                 /* the DFAM: the song's beat drives Sync / Locked */
+            s->df.snd = send; dfam_send(&s->df, s->m.p[MP_DLY_MODE] >= 0.5f, s->m.p[MP_DLY_MIX]);
+            float bpm = g_host && g_host->get_bpm ? g_host->get_bpm() : 120.0f;
+            double beat = g_host && g_host->get_beat_position ? g_host->get_beat_position() : -1.0;
+            dfam_process(&s->df, bpm, beat >= 0.0 ? beat + (double)done * bpm / 60.0 / MOVE_SAMPLE_RATE : 0.0, beat >= 0.0, mono, k);
+        } else moono_render(&s->m, mono, k);
+        const float *fx = moono_fx_params(&s->m, q);
+        if (!s->engine)                                                  /* (the DFAM: none; DRIVE thickens it. user 2026-12-16) */
+            mglue_process(&s->glue, fx[MP_COMP], fx[MP_COLR], fx[MP_COMP_REL], mono, k);      /* COMP, COLR, REL */
+        moono_delay_process(&s->dly, fx, s->m.bpm, mono, s->engine ? send : NULL, L, R, k);       /* stereo from here */
         for (int i = 0; i < k; i++) {
             float vl = L[i] * 32767.0f, vr = R[i] * 32767.0f;
             out[2 * (done + i)] = vl > 32767.0f ? 32767 : vl < -32768.0f ? -32768 : (int16_t)vl;

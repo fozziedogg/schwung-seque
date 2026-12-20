@@ -117,7 +117,8 @@ int main(int argc, char **argv) {
         }
         moono_tempo(&m, bpm, -1.0);
         moono_render(&m, mono, n);
-        moono_delay_process(&dl, m.p, bpm, mono, l, r, n);
+        float q[MP_COUNT];
+        moono_delay_process(&dl, moono_fx_params(&m, q), bpm, mono, NULL, l, r, n);
         for (int i = 0; i < n; i++) { lr[2 * (f0 + i)] = l[i]; lr[2 * (f0 + i) + 1] = r[i]; }
     }
     float peak = 0;

@@ -20,13 +20,12 @@ test("a knob's relative turn: 1..63 up, 65..127 down, 0 / 64 none", () => {
     assert.deepEqual([1, 63, 127, 65, 0, 64].map(moonoDelta), [1, 63, -1, -63, 0, 0]);
 });
 
-test("with no Moono screen open: no layer; a Delete hold never fires; locks for a non-MOONO track send nothing", () => {
+test("with no Moono screen open: no layer; locks for a non-MOONO track send nothing", () => {
     const sent = [];
     globalThis.host_module_set_param = (k, v) => sent.push([k, v]);
     const tracks = [{ output: 0, mlocks: { cutoff: [] } }];
     const m = createMoonoHost({ tracks, hold: { held: -1 }, flushOutbox: () => {} });
     assert.equal(m.layer, null);
-    assert.equal(m.deleteHeldFor(0), false);
     m.sendLocks(0);
     assert.deepEqual(sent, []);
     delete globalThis.host_module_set_param;

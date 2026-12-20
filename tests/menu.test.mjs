@@ -112,3 +112,21 @@ test("the cursor stays on its row when a change shows or hides rows above it", (
     assert.equal(dev, 1);
     assert.equal(m.rows()[m.cursor].label, "Device");
 });
+
+test("openAt: a page on one of its rows, already changing it; Back stops changing, then leaves", () => {
+    const m = createMenu();
+    let a = 0, b = 0;
+    const row = { label: "B", options: ["X", "Y", "Z"], get: () => b, set: (x) => { b = x; } };
+    const pg = { id: "t", title: "T", items: [{ label: "A", options: ["0", "1"], get: () => a, set: (x) => { a = x; } }, row] };
+    m.toggle(pg);                                        /* already open: stays open, on that row */
+    m.openAt(pg, row);
+    assert.equal(m.cursor, 1);
+    assert.equal(m.editing, true);
+    m.jog(1);
+    assert.deepEqual([a, b], [0, 1]);
+    m.back();
+    assert.equal(m.editing, false);
+    assert.equal(m.open, true);
+    m.back();
+    assert.equal(m.open, false);
+});

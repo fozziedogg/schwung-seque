@@ -199,6 +199,7 @@ static void pass_step(engine_t *e, int t, const eng_track_t *tr, int32_t tp, int
 }
 
 static void play_note(engine_t *e, int ch, int note, int vel, int32_t len_samples) {
+    if (ch >= 0 && ch < ENG_TRACKS && ((e->synth_own >> ch) & 1u)) return;   /* (a DFAM: the pads' own notes come by eng_audition) */
     if (ch >= 0 && ch < ENG_TRACKS && !e->no_drift) {
         const int32_t dd = drift_delay(e, ch), d = dd + e->feel_late;   /* (+ swing / GROOVE: the tick modes) */
         if (d > 0) {
@@ -751,6 +752,7 @@ static void arp_tick(engine_t *e, int transport) {
         eng_arp_t *a = &tr->arp;
         if (!a->on || tr->muted || e->rep[t].rate) continue;
         const int spd = a->spd < 1 ? 1 : a->spd;
+        if (a->latch && a->live.n > 0) a->step.active = 0;         /* latched notes: they play, the steps are ignored (user 2026-12-18) */
         eng_arp_run_t *runs[2] = { transport ? &a->step : NULL, &a->live };
         for (int k = 0; k < 2; k++) {
             eng_arp_run_t *r = runs[k];

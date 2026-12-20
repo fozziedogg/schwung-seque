@@ -8,8 +8,8 @@ build/render: tools/render.c dsp/moono_dsp.c dsp/moono_dsp.h dsp/params.h | buil
 build/delay_render: tools/delay_render.c dsp/moono_dsp.c dsp/moono_delay.c dsp/moono_delay.h dsp/params.h | build
 	$(CC) $(CFLAGS) -o $@ tools/delay_render.c dsp/moono_dsp.c dsp/moono_delay.c $(LDLIBS)
 
-build/preset_render: tools/preset_render.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c dsp/moono_delay.h dsp/params.h | build
-	$(CC) $(CFLAGS) -o $@ tools/preset_render.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c $(LDLIBS)
+build/preset_render: tools/preset_render.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c dsp/dfam.c dsp/moono_delay.h dsp/params.h | build
+	$(CC) $(CFLAGS) -o $@ tools/preset_render.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c dsp/dfam.c $(LDLIBS)
 
 build:
 	mkdir -p build

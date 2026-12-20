@@ -10,7 +10,7 @@
  * g = the host's drawing calls, so the Mac preview (tools/screen/gfx.mjs) draws exactly what
  * the Move does.
  */
-import { PAGES, PARAMS, MACRO_PAGE, SHIFT_KEYS, SETTINGS, frac, valueText, cellText, engineValue, isOff, shiftOf } from "./pages.mjs";
+import { PAGES, PARAMS, MACRO_PAGE, SHIFT_KEYS, SETTINGS, frac, valueText, cellText, engineValue, isOff, shiftOf, momentary } from "./pages.mjs";
 import { drawGraph, drawEnvelope } from "./graphs.mjs";
 import { liveEv } from "./macros.mjs";
 
@@ -58,7 +58,8 @@ const evOf = liveEv;
 function topLine(g, st) {
     const pg = PAGES[st.page];
     const x = badge(g, pg.name.toUpperCase());
-    const right = `${st.page + 1}/${PAGES.length}`;
+    const own = PAGES.filter((p) => !(st.fxApart && p.id === "fx")), at = own.indexOf(pg);   /* (FX apart: no number) */
+    const right = at < 0 ? "" : `${at + 1}/${own.length}`;
     g.print(128 - g.text_width(right), 1, right, 1);
     const info = st.heldLabel ? st.heldLabel : pg.id === "misc" && st.cpu ? `CPU ${st.cpu}%` : st.presetName || "";   /* (a host's held step: seque) */
     g.print(x, 1, fit(g, info, 128 - g.text_width(right) - 6 - x), 1);
@@ -69,7 +70,7 @@ function middle(g, ctl) {
     /* the picture, inset: 16 px each side, clear of the top line and the rule */
     const x0 = 16, w = 96, y0 = 15, h = 20;
     switch (pg.id) {
-    case "play": drawGraph(g, "filter", ev, "", x0, y0, w, h); break;
+    case "play": case "filter": drawGraph(g, "filter", ev, "", x0, y0, w, h); break;
     case "osc": drawGraph(g, "osc", ev, "", x0, y0, w, h); break;
     case "env":
         g.print(8, 13, "AMP", 1);
@@ -78,16 +79,20 @@ function middle(g, ctl) {
         drawEnvelope(g, ev, "", "f", 70, 23, 50, 13);
         break;
     case "mod": drawGraph(g, "lfo", ev, "", x0, y0, w, h); break;
-    case "delay": drawGraph(g, "delay", ev, "", x0, y0, w, h); break;
-    case "misc": {
-        g.set_font(FONT_MID);
-        centre(g, st.presetName || "Moono", 18);
-        g.set_font(FONT_DEFAULT);
+    case "fx": {                                            /* as the DFAM's (user): the three, each struck through when off */
+        const fx = [["DELAY", "dly_mix"], ["COMP", "comp"], ["SPRING", "spr_mix"]], gap = g.text_width("  ");
+        let x = 64 - Math.floor((fx.reduce((a, [t]) => a + g.text_width(t), 0) + gap * 2) / 2);
+        for (const [t, key] of fx) {
+            const tw = g.text_width(t);
+            g.print(x, 22, t, 1);
+            if (isOff(PARAMS[key], st.values[key])) g.draw_line(x - 1, 25, x + tw, 25, 1);
+            x += tw + gap;
+        }
         break;
     }
-    case "macro":
-        centre(g, "BOTTOM ROW: PLAYING", 18);
-        centre(g, "SHIFT VEL>/KEY>: WHERE", 28);
+    case "misc":
+        centre(g, "HOW YOU PLAY MOVES IT", 18);
+        centre(g, "SHIFT + TURN >: WHERE", 28);
         break;
     }
 }
@@ -98,14 +103,15 @@ function knobLabels(g, ctl) {
     for (let k = 0; k < 8; k++) {
         const own0 = ctl.target(k);
         /* Shift held: every knob shows its Shift layer, or ---- where it has none */
-        const layers = st.shift && pg.id !== "macro";   /* macros: Shift only turns finer */
-        const key = layers && own0 ? shiftOf(own0) : own0;
+        const layers = st.shift;
+        const picks = own0 && PARAMS[own0] && PARAMS[own0].dest;   /* VEL>, KEY>: Shift picks what they push */
+        const key = layers && own0 ? (shiftOf(own0) || (momentary(own0) || picks ? own0 : null)) : own0;   /* (BRIT, LEN: themselves) */
         const cx = (k % 4) * 32 + 16, y = ROW_Y[k < 4 ? 0 : 1];
         if (layers && own0 && !key) { const t = "----"; g.print(cx - Math.floor(g.text_width(t) / 2), y, t, 1); continue; }
         const own = !!(st.heldLabel && key && ctl.stepHas && ctl.stepHas(key));
         const hot = st.touched[k] || own;              /* a held step's own value: shown as a touched one */
-        const vdest = pg.id === "macro" && key && PARAMS[key] && PARAMS[key].dest;   /* VEL>: Shift shows what it pushes */
-        const label = !key ? (pg.id === "macro" ? "--" : "")
+        const vdest = key && PARAMS[key] && PARAMS[key].dest;   /* VEL>: Shift shows what it pushes */
+        const label = !key ? (pg.id === "misc" ? "--" : "")
             : st.shift && vdest && !hot ? shortFor(vdest)
             : layers && PARAMS[key].showValue && !hot ? cellText(PARAMS[key], st.values[key], st.values)   /* LFO> / MOD>: what it pushes */
             : hot || st.heldLabel ? (cellText(PARAMS[key], st.values[key], st.values) || shortValue(g, valueText(PARAMS[key], st.values[key], st.values))) : shortFor(key);
@@ -115,7 +121,7 @@ function knobLabels(g, ctl) {
         g.print(cx - Math.floor(w / 2), y, t, hot ? 0 : 1);
         if (!hot && !(st.shift && vdest) && isOff(PARAMS[key], st.values[key]))            /* that route is off: struck through */
             g.draw_line(cx - Math.floor(w / 2) - 1, y + 3, cx - Math.floor(w / 2) + w, y + 3, 1);
-        if (!hot && !st.shift && ((SHIFT_KEYS[key] && pg.id !== "macro") || vdest))         /* a Shift layer: a dot, top right */
+        if (!hot && !st.shift && (SHIFT_KEYS[key] || vdest || momentary(key)))         /* a Shift layer: a dot, top right */
             g.fill_rect(cx - Math.floor(w / 2) + w + 1, y, 2, 2, 1);
         if (!hot && ctl.marked && ctl.marked(key))               /* a host's automation on it (seque): underlined */
             g.draw_line(cx - Math.floor(w / 2) - 1, y + 8, cx - Math.floor(w / 2) + w, y + 8, 1);
@@ -148,6 +154,7 @@ function knobOverlay(g, ctl) {
         return;
     }
     g.set_font(FONT_BIG);
+    if (g.text_width(text) > 126) g.set_font(FONT_DEFAULT);   /* (too long for large: MOD> "LFO Amt -5.0 (Wheel)") */
     centre(g, text, 24);
     g.set_font(FONT_DEFAULT);
     if (prm.kind === "enum") {

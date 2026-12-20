@@ -114,7 +114,7 @@ test("older saves: lengths in steps become absolute lengths at each track's spee
     assert.equal(got.settings.length, 1, "new-step length: half a 1/16 = 0.125");
 });
 
-test("each mode's waiting sequence is saved and restored; an old button 3 = Arp becomes Euclid", () => {
+test("each mode's waiting sequence is saved and restored; button 2 keeps the mode last used, from older saves too", () => {
     const tracks = createTracks();
     const tr = tracks[2];
     tr.mode = 2;                                          /* playing: Arp */
@@ -124,12 +124,13 @@ test("each mode's waiting sequence is saved and restored; an old button 3 = Arp 
     tr.sets.notes.vel[1] = 77;
     delete tr.sets.euc;
     const obj = JSON.parse(JSON.stringify(snapshot(DEF, tracks)));
-    obj.tracks[5].b3 = 2;
+    obj.tracks[4].b2 = 5;
+    for (const [t, b3] of [[2, 4], [5, 3], [6, 5]]) { delete obj.tracks[t].b2; obj.tracks[t].b3 = b3; }   /* as saved before */
     const got = restore(obj, DEF);
     assert.deepEqual(got.tracks[2].steps[4], [60, 64, 67], "the playing sequence");
     assert.deepEqual(got.tracks[2].sets.notes.steps[1], [62], "the notes, waiting");
     assert.equal(got.tracks[2].sets.notes.vel[1], 77);
-    assert.equal(got.tracks[5].b3, 3);
+    assert.deepEqual([2, 4, 5, 6].map((t) => got.tracks[t].b2), [2, 5, 2, 5], "the mode it's in; as saved; the old default: Arp; the old one last used");
 });
 
 test("strum per step: older saves give a Chords track's chords its strum; new saves keep each step's", () => {

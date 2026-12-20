@@ -55,11 +55,11 @@ static int render(void *in, int blocks, int *clipped) {
 }
 
 static const char *KEYS[] = { "cutoff", "emphasis", "contour", "drive", "glide", "osc2_tune", "osc1_wave", "osc2_wave",
-    "pw", "osc1_lvl", "osc2_lvl", "sub_lvl", "noise_lvl", "bass_comp", "level", "f_attack", "f_decay",
+    "pw", "pw2", "osc1_lvl", "osc2_lvl", "sub_lvl", "noise_lvl", "bass_comp", "level", "f_attack", "f_decay",
     "f_sustain", "f_release", "a_attack", "a_decay", "a_sustain", "a_release", "keytrack", "vel_filt", "vel_amp",
     "legato", "env_reset", "f_reset", "age", "quality", "filter", "lfo_rate", "lfo_wave", "lfo_pitch", "lfo_filt", "lfo_fade",
     "lfo_sync", "lfo_trig", "lfo_amt", "lfo_dest", "mod_amt", "mod_dest", "mod_src", "press_filt", "a_dshape", "f_dshape", "sub_wave", "noise_pink", "osc_sync", "osc2_lo", "lfo_pol", "f_invert", "pitch",
-    "dly_time", "dly_sync", "dly_fdbk", "dly_tone", "dly_space", "dly_ping", "dly_mix", "dly_mode", "osc_reset", "voice", "osc2_ffm" };
+    "dly_time", "dly_sync", "dly_fdbk", "dly_tone", "dly_space", "dly_ping", "dly_mix", "dly_mode", "dly_type", "osc_reset", "voice", "osc2_ffm", "ffm_src", "ffm_ncol", "comp", "prio", "a_loop", "f_loop", "comp_rel", "spr_mix", "spr_type" };
 #define NKEYS ((int)(sizeof KEYS / sizeof KEYS[0]))
 
 
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
         const char *k = KEYS[i];
         const char *before = get(in, k);
         CHECK(before != NULL, "get %s", k);
-        const char *v = strstr(k, "wave") ? "2" : !strcmp(k, "legato") || !strcmp(k, "env_reset") || !strcmp(k, "f_reset") || !strcmp(k, "quality") || !strcmp(k, "filter") || !strcmp(k, "mod_ctrl") || !strcmp(k, "lfo_sync") || !strcmp(k, "lfo_trig") || !strcmp(k, "noise_pink") || !strcmp(k, "osc_sync") || !strcmp(k, "osc2_lo") || !strcmp(k, "lfo_pol") || !strcmp(k, "f_invert") || !strcmp(k, "dly_sync") || !strcmp(k, "dly_ping") || !strcmp(k, "dly_mode") || !strcmp(k, "osc_reset") || !strcmp(k, "voice") || !strcmp(k, "lfo_dest") || !strcmp(k, "mod_dest") || !strcmp(k, "mod_src") ? "1"
+        const char *v = strstr(k, "wave") ? "2" : !strcmp(k, "legato") || !strcmp(k, "env_reset") || !strcmp(k, "f_reset") || !strcmp(k, "quality") || !strcmp(k, "filter") || !strcmp(k, "mod_ctrl") || !strcmp(k, "lfo_sync") || !strcmp(k, "lfo_trig") || !strcmp(k, "noise_pink") || !strcmp(k, "osc_sync") || !strcmp(k, "osc2_lo") || !strcmp(k, "lfo_pol") || !strcmp(k, "f_invert") || !strcmp(k, "dly_sync") || !strcmp(k, "dly_ping") || !strcmp(k, "dly_mode") || !strcmp(k, "dly_type") || !strcmp(k, "spr_type") || !strcmp(k, "osc_reset") || !strcmp(k, "voice") || !strcmp(k, "lfo_dest") || !strcmp(k, "mod_dest") || !strcmp(k, "mod_src") || !strcmp(k, "ffm_src") || !strcmp(k, "prio") || !strcmp(k, "a_loop") || !strcmp(k, "f_loop") ? "1"
                       : !strcmp(k, "lfo_fade") ? "-2.500" : !strcmp(k, "osc2_tune") ? "-7.030" : "3.700";
         api->set_param(in, k, v);
         const char *after = get(in, k);
@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
 
     /* state round trip: a new instance restored from the state is the same sound */
     const char *st = get(in, "state");
-    CHECK(st && strstr(st, "moono=6"), "state");
+    CHECK(st && strstr(st, "moono=9"), "state");
     char saved[4096];
     snprintf(saved, sizeof saved, "%s", st);
     void *in2 = api->create_instance("/tmp", NULL);
@@ -368,7 +368,25 @@ int main(int argc, char **argv) {
         CHECK(fabs(atof(get(in, "f_release"))) < 0.001, "old f_release 0.1 (1.3 ms) -> the 5 ms floor, %s", get(in, "f_release"));
         api->set_param(in, "state", "moono=2;a_decay=0.5");
         CHECK(fabs(atof(get(in, "a_decay")) - 5.0) < 0.01, "a version 2 state is taken as is: %s", get(in, "a_decay"));
-        CHECK(strstr(get(in, "state"), "moono=6;") != NULL, "states are written as version 6");
+        CHECK(strstr(get(in, "state"), "moono=9;") != NULL, "states are written as version 9");
+        /* 7: keytracking from C1: an older sound's cutoff comes down by 2 x keytrack's reach octaves
+         * (0..1 = 10 octaves), so it plays the same; a version 7 sound is taken as is */
+        api->set_param(in, "state", "moono=6;cutoff=0.5;keytrack=0.5");
+        CHECK(fabs(atof(get(in, "cutoff")) - 10.0 * (0.5 - 0.2 * 0.625)) < 0.01, "v6 cutoff lowered for C1 keytracking: %s", get(in, "cutoff"));
+        api->set_param(in, "state", "moono=7;cutoff=0.5;keytrack=0.5");
+        CHECK(fabs(atof(get(in, "cutoff")) - 5.0) < 0.01, "v7 cutoff as saved: %s", get(in, "cutoff"));
+        /* 8: Resonance's top spread out: an older sound keeps its loop gain (4.6 x the knob), so the knob
+         * moves past 8; below 8 nothing moves; a version 8 sound is taken as is */
+        {
+            const float old[5] = { 0.5f, 0.8f, 0.85f, 0.9f, 1.0f }, want[5] = { 5.0f, 8.0f, 9.078f, 9.617f, 10.0f };
+            for (int i = 0; i < 5; i++) {
+                char st[64]; snprintf(st, sizeof st, "moono=7;emphasis=%g", old[i]);
+                api->set_param(in, "state", st);
+                CHECK(fabs(atof(get(in, "emphasis")) - want[i]) < 0.01, "v7 emphasis %g -> %s (want %.3f)", old[i], get(in, "emphasis"), want[i]);
+            }
+            api->set_param(in, "state", "moono=8;emphasis=0.9");
+            CHECK(fabs(atof(get(in, "emphasis")) - 9.0) < 0.01, "v8 emphasis as saved: %s", get(in, "emphasis"));
+        }
         api->set_param(in, "state", "moono=2;a_dshape=0.25");   /* an older state's shape: turned the other way */
         CHECK(fabs(atof(get(in, "a_dshape")) - 7.5) < 0.01, "old a_dshape 0.25 -> %s", get(in, "a_dshape"));
         api->set_param(in, "state", "moono=2;a_decay=0.5");
@@ -398,10 +416,32 @@ int main(int argc, char **argv) {
         api->set_param(in, "preset", "0"); classic(in);
     }
 
+    /* Bass Comp: starts at 10, the bass staying as RES rises; a saved sound keeps its own, one without it 3 */
+    {
+        char v[32]; int pk[2];
+        api->set_param(in, "preset", "0"); api->get_param(in, "bass_comp", v, sizeof v);
+        CHECK(atof(v) == 10.0, "a new sound's Bass Comp: %s", v);
+        for (int r = 0; r < 2; r++) {
+            api->set_param(in, "preset", "0"); classic(in); api->set_param(in, "bass_comp", "default");
+            api->set_param(in, "osc2_lvl", "0"); api->set_param(in, "sub_lvl", "0"); api->set_param(in, "noise_lvl", "0");   /* (one oscillator: two beat) */
+            api->set_param(in, "cutoff", "6"); api->set_param(in, "contour", "0"); api->set_param(in, "a_sustain", "10"); api->set_param(in, "emphasis", r ? "4.35" : "0");
+            note(in, 33, 100); render(in, 100, NULL);
+            static float x[128 * 200]; grab(in, 200, x);
+            double lp = 0, lp2 = 0, e = 0; for (int i = 0; i < 128 * 200; i++) { lp += (x[i] - lp) * 0.0212; lp2 += (lp - lp2) * 0.0212; e += lp2 * lp2; }
+            pk[r] = (int)(2000.0 * log10(e + 1e-12));      /* under 150 Hz, 1/100 dB */
+            note(in, 33, 0); render(in, 1000, NULL);
+        }
+        printf("bass at mid RES: %.1f dB\n", (pk[1] - pk[0]) / 100.0);
+        CHECK(pk[1] - pk[0] > -450, "the bass at mid RES: %.1f dB", (pk[1] - pk[0]) / 100.0);
+        api->set_param(in, "state", "moono=9;bass_comp=.4"); api->get_param(in, "bass_comp", v, sizeof v); CHECK(atof(v) == 4.0, "a saved Bass Comp: %s", v);
+        api->set_param(in, "state", "moono=9;cutoff=.5"); api->get_param(in, "bass_comp", v, sizeof v); CHECK(atof(v) == 3.0, "a sound without Bass Comp: %s", v);
+        api->set_param(in, "preset", "0");
+    }
+
     /* Shift + SUB: Sine and Tri are far rounder than the square, about as loud */
     {
         static float x[6][128 * 200];
-        double br[6]; int pk[6];
+        double br[6], rms[6];
         for (int w = 0; w < 6; w++) {
             api->set_param(in, "preset", "0"); classic(in);
             api->set_param(in, "osc1_lvl", "0"); api->set_param(in, "osc2_lvl", "0"); api->set_param(in, "noise_lvl", "0");
@@ -412,13 +452,14 @@ int main(int argc, char **argv) {
             {   /* the share of its energy above ~1 kHz (a one-pole high-pass) */
                 double lp = 0, hi = 0, all = 0, c = 1.0 - exp(-2.0 * M_PI * 1000.0 / 44100.0);
                 for (int i = 0; i < 128 * 200; i++) { lp += (x[w][i] - lp) * c; double h = x[w][i] - lp; hi += h * h; all += (double)x[w][i] * x[w][i]; }
-                br[w] = hi / (all + 1e-12);
+                br[w] = hi / (all + 1e-12); rms[w] = sqrt(all / (128 * 200));
             }
-            pk[w] = 0; for (int i = 0; i < 128 * 200; i++) { int a = (int)fabsf(x[w][i] * 32768.0f); if (a > pk[w]) pk[w] = a; }
             note(in, 45, 0); render(in, 1000, NULL);
         }
         CHECK(br[1] < br[0] * 0.2 && br[2] < br[0] * 0.5, "sub: sine and tri rounder than square (%.3f %.3f %.3f)", br[0], br[1], br[2]);
-        CHECK(pk[1] > pk[0] * 0.6 && pk[2] > pk[0] * 0.6, "sub: sine and tri not much quieter (%d %d %d)", pk[0], pk[1], pk[2]);
+        /* (by RMS: the triangle's rounded corners lower its peaks, not its loudness) */
+        CHECK(rms[1] > rms[0] * 0.65 && rms[2] > rms[0] * 0.65, "sub: sine and tri not much quieter (rms %.3f %.3f %.3f)", rms[0], rms[1], rms[2]);
+        printf("sub, rms: square %.3f, sine %.3f, tri %.3f\n", rms[0], rms[1], rms[2]);
         CHECK(br[4] < br[3] * 0.2 && br[5] < br[3] * 0.5, "sub -2: sine and tri rounder than square (%.3f %.3f %.3f)", br[3], br[4], br[5]);
         {   /* -2 is an octave below -1: half the zero crossings */
             int z1 = 0, z2 = 0;
@@ -562,6 +603,47 @@ int main(int argc, char **argv) {
         api->set_param(in, "preset", "0"); classic(in);
     }
 
+    /* the DFAM engine (engine=dfam): a key plays it; its sequencer runs on the song's beat; its sound,
+     * steps and cables come back with the state; a state without engine= is Moono's */
+    {
+        void *d = api->create_instance(".", "");
+        api->set_param(d, "engine", "dfam");
+        CHECK(!strcmp(get(d, "engine"), "dfam"), "engine dfam (%s)", get(d, "engine"));
+        note(d, 48, 110);
+        CHECK(render(d, 40, NULL) > 1000, "a key plays the DFAM");
+        api->set_param(d, "df_p3", "0.6"); api->set_param(d, "df_v2", "0.25"); api->set_param(d, "df_m5", "1");
+        api->set_param(d, "df_c7", "12");                 /* VELOCITY -> TEMPO */
+        api->set_param(d, "df_jump", "3"); api->set_param(d, "df_strike", "6 0.8");   /* (a pad sticks, a strike doesn't) */
+        api->set_param(d, "df_cutoff", "0.4");
+        render(d, 400, NULL);                             /* (the voice dies away) */
+        fake_bpm = 120.0f;
+        int seen = 0, last = -1;
+        for (int b = 0; b < 1400; b++) {                  /* ~4 s of a running song: the steps go round */
+            fake_beat = b * 128.0 / 44100.0 * 2.0;
+            render(d, 1, NULL);
+            int pos = atoi(get(d, "df_pos"));
+            if (pos != last) { seen |= 1 << pos; last = pos; }
+        }
+        fake_beat = -1.0;
+        CHECK(seen == 0xEF, "the song running: every step but the muted 5th (0x%x)", seen);
+        static char st[8192]; snprintf(st, sizeof st, "%s", get(d, "state"));
+        void *e = api->create_instance(".", "");
+        api->set_param(e, "state", st);
+        CHECK(!strcmp(get(e, "engine"), "dfam") && fabs(atof(get(e, "df_p3")) - 0.6) < 1e-3 && fabs(atof(get(e, "df_v2")) - 0.25) < 1e-3
+              && atoi(get(e, "df_m5")) == 1 && atoi(get(e, "df_c7")) == 12 && atoi(get(e, "df_start")) == 3 && fabs(atof(get(e, "df_cutoff")) - 0.4) < 1e-3,
+              "the DFAM's state comes back (engine %s, p3 %s, c7 %s)", get(e, "engine"), get(e, "df_p3"), get(e, "df_c7"));
+        api->set_param(e, "state", "moono=8;cutoff=0.5");
+        CHECK(!strcmp(get(e, "engine"), "moono") && atoi(get(e, "df_c7")) == -1 && atoi(get(e, "df_start")) == 0, "a Moono sound: Moono, no cables");
+        /* a DFAM sound saved before 9 (its steps up from the VCO's pitch): centred, twice the spread, each step where it was */
+        api->set_param(e, "state", "moono=8;engine=dfam;df_range=0.5;df_p1=0;df_p2=0.5;df_p3=1");
+        CHECK(fabs(atof(get(e, "df_range")) - 5.0 / 9.0) < 1e-3 && fabs(atof(get(e, "df_p1")) - 0.5) < 1e-3
+              && fabs(atof(get(e, "df_p2")) - 0.75) < 1e-3 && fabs(atof(get(e, "df_p3")) - 1.0) < 1e-3,
+              "an old DFAM sound's steps (range %s, p %s %s %s)", get(e, "df_range"), get(e, "df_p1"), get(e, "df_p2"), get(e, "df_p3"));
+        api->set_param(e, "state", "moono=9;engine=dfam;df_range=0.5;df_p1=0.25");
+        CHECK(fabs(atof(get(e, "df_range")) - 0.5) < 1e-3 && fabs(atof(get(e, "df_p1")) - 0.25) < 1e-3, "a 9 sound: as saved");
+        api->destroy_instance(d); api->destroy_instance(e);
+    }
+
     /* MIDI CC: every control on its own CC, none reserved; Move's own MIDI is ignored */
     {
         const char *mp = get(in, "cc_map");
@@ -587,6 +669,10 @@ int main(int argc, char **argv) {
         CHECK(fabs(atof(get(in, "cutoff")) - 10.0) < 0.01, "CC 14 = 127: cutoff 10 (%s)", get(in, "cutoff"));
         m[2] = 0; api->on_midi(in, m, 3, MOVE_MIDI_SOURCE_INTERNAL);
         CHECK(fabs(atof(get(in, "cutoff")) - 10.0) < 0.01, "Move's own MIDI leaves it (%s)", get(in, "cutoff"));
+        m[1] = 58; m[2] = 127; api->on_midi(in, m, 3, MOVE_MIDI_SOURCE_EXTERNAL);
+        m[1] = 59; api->on_midi(in, m, 3, MOVE_MIDI_SOURCE_EXTERNAL);
+        CHECK(atof(get(in, "comp")) > 9.99 && strstr(get(in, "state"), ";colr=0;"), "CC 58 = 127: COMP 10 (%s); CC 59 (COLR, gone): nothing", get(in, "comp"));
+        api->set_param(in, "comp", "0");
         m[1] = 18; m[2] = 64; api->on_midi(in, m, 3, MOVE_MIDI_SOURCE_EXTERNAL);
         CHECK(fabs(atof(get(in, "osc2_tune"))) < 0.001, "CC 18 = 64: Osc 2 in unison (%s)", get(in, "osc2_tune"));
         m[2] = 127; api->on_midi(in, m, 3, MOVE_MIDI_SOURCE_EXTERNAL);
@@ -686,11 +772,10 @@ int main(int argc, char **argv) {
         api->set_param(in, "macro1_v", "-5");
         CHECK(fabs(atof(get(in, "live:cutoff")) - 3.0) < 0.01 && fabs(atof(get(in, "live:emphasis")) - 3.0) < 0.01,
               "BRIT -5: cutoff %s", get(in, "live:cutoff"));
-        /* THIK left: the up-only targets (detune, sub) stay put */
-        api->set_param(in, "macro3_v", "-5");
-        CHECK(fabs(atof(get(in, "live:osc2_tune"))) < 1e-3, "THIK left detuned (%s)", get(in, "live:osc2_tune"));
+        /* THIK is gone (2026-12-14): knob 3 is none, and an old sound's THIK loads as none */
+        CHECK(!strcmp(get(in, "macro3"), ""), "no THIK: '%s'", get(in, "macro3"));
         api->set_param(in, "macro3_v", "5");
-        CHECK(fabs(atof(get(in, "live:osc2_tune")) - 0.15) < 0.002, "THIK right: +15 cents (%s)", get(in, "live:osc2_tune"));
+        CHECK(fabs(atof(get(in, "live:osc2_tune"))) < 1e-3, "knob 3 does nothing (%s)", get(in, "live:osc2_tune"));
 
         /* the state keeps the sound as set and the knobs; reloading gives the same engine */
         static char st[8192];
@@ -716,6 +801,35 @@ int main(int argc, char **argv) {
         CHECK(!strcmp(get(in, "macro5"), "v|VEL>|pitch"), "VEL> to Tune: %s", get(in, "macro5"));
         api->set_param(in, "macro5", "cutoff");
         CHECK(!strcmp(get(in, "macro5"), "v|VEL>|pitch"), "VEL> refuses cutoff, keeps Tune: %s", get(in, "macro5"));
+        api->set_param(in, "macro5", "osc2_ffm");
+        CHECK(!strcmp(get(in, "macro5"), "v|VEL>|osc2_ffm"), "VEL> to filter FM: %s", get(in, "macro5"));
+        api->set_param(in, "lfo_dest", "Filter FM");
+        CHECK(!strcmp(get(in, "lfo_dest"), "11"), "LFO> to filter FM, last on the list: %s", get(in, "lfo_dest"));
+        api->set_param(in, "lfo_dest", "Age");
+        CHECK(!strcmp(get(in, "lfo_dest"), "14"), "LFO> to Age: %s", get(in, "lfo_dest"));
+        api->set_param(in, "lfo_dest", "Delay L:R");
+        CHECK(!strcmp(get(in, "lfo_dest"), "15"), "LFO> to Delay L:R: %s", get(in, "lfo_dest"));
+        for (int sync = 0; sync < 2; sync++) {   /* it moves the left echo, not the right, nor the knob */
+            static moono_t lm; float q[MP_COUNT], o[128], lo = 9.0f, hi = 0.0f, r0 = 0.0f, dr = 0.0f;
+            moono_init(&lm, 44100.0f, 1);
+            moono_set(&lm, MP_LFO_DEST, 15.0f); moono_set(&lm, MP_LFO_AMT, 1.0f); moono_set(&lm, MP_LFO_RATE, 0.6f); moono_set(&lm, MP_DLY_SYNC, (float)sync);
+            moono_note_on(&lm, 48, 100);
+            for (int b = 0; b < 1400; b++) {
+                float tl, tr; moono_render(&lm, o, 128); moono_delay_times(moono_fx_params(&lm, q), 120.0f, &tl, &tr);
+                if (!b) r0 = tr;
+                dr = fmaxf(dr, fabsf(tr - r0)); lo = fminf(lo, tl / tr); hi = fmaxf(hi, tl / tr);
+            }
+            CHECK(lo < 0.6f && hi > 1.8f && dr < 1e-6f && lm.p[MP_DLY_SPACE] == 0.5f, "LFO> on L:R, %s: %.2f .. %.2f, right moved %.4f", sync ? "tempo" : "time", lo, hi, dr);
+        }
+        api->set_param(in, "lfo_dest", "0");
+        api->set_param(in, "mod_dest", "Filter FM");
+        CHECK(!strcmp(get(in, "mod_dest"), "12"), "MOD> to filter FM: %s", get(in, "mod_dest"));
+        api->set_param(in, "mod_dest", "0");
+        api->set_param(in, "macro5", "f_decay");
+        CHECK(!strcmp(get(in, "macro5"), "v|VEL>|f_decay"), "VEL> to filter decay: %s", get(in, "macro5"));
+        api->set_param(in, "macro7", "a_decay");
+        CHECK(!strcmp(get(in, "macro7"), "k|KEY>|a_decay"), "KEY> to amp decay: %s", get(in, "macro7"));
+        api->set_param(in, "macro7", "factory");
         api->set_param(in, "macro5", "factory");
         api->set_param(in, "macro7", "v|VEL>|drive");
         CHECK(!strcmp(get(in, "macro7"), "k|KEY>|emphasis"), "KEY> stays KEY>: %s", get(in, "macro7"));
@@ -724,33 +838,40 @@ int main(int argc, char **argv) {
         api->set_param(in, "macro7", "factory");
         CHECK(!strcmp(get(in, "macro7"), "k|KEY>|emphasis"), "factory: %s", get(in, "macro7"));
 
-        /* VEL>: each note pushes ENV by up to half its range (+5 at full velocity), landing at once */
+        /* VEL>: full velocity = as set; softer notes pushed away, up to half ENV's range (+2.5 of 5), at once */
         api->set_param(in, "macro1_v", "0");                         /* (BRIT, left at -5 above, off ENV) */
         api->set_param(in, "contour", "4");
         api->set_param(in, "macro5_v", "2.5");                       /* (the whole range at 5) */
         note(in, 48, 127); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:contour")) - 9.0) < 0.01 && fabs(atof(get(in, "contour")) - 4.0) < 0.01,
-              "VEL> full: ENV %s (as set %s)", get(in, "live:contour"), get(in, "contour"));
+        CHECK(fabs(atof(get(in, "live:contour")) - 4.0) < 0.01 && fabs(atof(get(in, "contour")) - 4.0) < 0.01,
+              "VEL> full velocity: ENV as set, %s (%s)", get(in, "live:contour"), get(in, "contour"));
         note(in, 48, 0); note(in, 50, 64); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:contour")) - (4.0 + 5.0 * 64 / 127)) < 0.01, "VEL> 64: ENV %s", get(in, "live:contour"));
+        CHECK(fabs(atof(get(in, "live:contour")) - (4.0 + 5.0 * (64.0 / 127 - 1))) < 0.01, "VEL> 64: ENV %s (lower)", get(in, "live:contour"));
         note(in, 50, 0);
         api->set_param(in, "macro5", "pitch");
         api->set_param(in, "macro5_v", "-2.5");                      /* VEL> on Tune, -2.5 */
-        note(in, 48, 127); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:pitch")) + 24.0) < 0.01, "VEL> -2.5: Tune %s st (half the 48-st range)", get(in, "live:pitch"));
+        note(in, 48, 64); render(in, 4, NULL);
+        /* (on a pitch the amount is squared: -2.5 is a quarter of the 48 st, not half) */
+        CHECK(fabs(atof(get(in, "live:pitch")) - 12.0 * (1 - 64.0 / 127)) < 0.01, "VEL> -2.5, velocity 64: Tune %s st (up, squared)", get(in, "live:pitch"));
+        api->set_param(in, "macro5_v", "-0.1");
+        render(in, 4, NULL);
+        CHECK(fabs(atof(get(in, "live:pitch")) - 48.0 * 0.0004 * (1 - 64.0 / 127)) < 0.002, "VEL> -0.1 on Tune: cents, %s st", get(in, "live:pitch"));
         note(in, 48, 0);
         api->set_param(in, "macro5_v", "0");
         api->set_param(in, "macro5", "factory");
-        /* KEY>: two octaves above middle C at +5 = half the range; middle C nothing; below, the other way */
+        /* KEY>, as a Minimoog's keyboard: C1 (36) and below nothing; up from it, +2.5 = half the range
+         * two octaves up (C3), a quarter one octave up */
         api->set_param(in, "emphasis", "4");
         api->set_param(in, "macro7_v", "2.5");
-        note(in, 84, 100); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:emphasis")) - 9.0) < 0.01, "KEY> C5: RES %s", get(in, "live:emphasis"));
-        note(in, 84, 0); note(in, 60, 100); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:emphasis")) - 4.0) < 0.01, "KEY> C3: RES %s", get(in, "live:emphasis"));
+        note(in, 60, 100); render(in, 4, NULL);
+        CHECK(fabs(atof(get(in, "live:emphasis")) - 9.0) < 0.01, "KEY> C3: RES %s", get(in, "live:emphasis"));
         note(in, 60, 0); note(in, 48, 100); render(in, 4, NULL);
-        CHECK(fabs(atof(get(in, "live:emphasis")) - 1.5) < 0.01, "KEY> C2: RES %s", get(in, "live:emphasis"));
-        note(in, 48, 0);
+        CHECK(fabs(atof(get(in, "live:emphasis")) - 6.5) < 0.01, "KEY> C2: RES %s", get(in, "live:emphasis"));
+        note(in, 48, 0); note(in, 36, 100); render(in, 4, NULL);
+        CHECK(fabs(atof(get(in, "live:emphasis")) - 4.0) < 0.01, "KEY> C1: RES as set, %s", get(in, "live:emphasis"));
+        note(in, 36, 0); note(in, 30, 100); render(in, 4, NULL);
+        CHECK(fabs(atof(get(in, "live:emphasis")) - 4.0) < 0.01, "KEY> below C1: nothing, %s", get(in, "live:emphasis"));
+        note(in, 30, 0);
         api->set_param(in, "macro7_v", "0");
 
         /* states before the fixed set (0.8, 0.9): BRIT LEN THIK kept, VEL> on 4 moves to 5, the rest dropped */
@@ -766,7 +887,8 @@ int main(int argc, char **argv) {
         /* an old (0.6) state: macro1=cutoff, no knob values: the set as it starts */
         api->set_param(in, "state", "moono=3;cutoff=0.3;macro1=cutoff");
         CHECK(!strncmp(get(in, "macro1"), "d|BRIT|", 7) && !strncmp(get_copy(in, "macro2"), "d|LEN|", 6), "0.6 state: %s", get(in, "macro1"));
-        CHECK(fabs(atof(get(in, "cutoff")) - 3.0) < 0.01, "0.6 state cutoff %s", get(in, "cutoff"));
+        CHECK(fabs(atof(get(in, "cutoff")) - (3.0 - 2.0 * (0.33 + 0.33 * 0.33 * 0.33))) < 0.01,
+              "0.6 state cutoff %s (lowered for C1 keytracking at the default 33 %%)", get(in, "cutoff"));
 
         api->set_param(in, "cutoff", "1.5");
         api->set_param(in, "cutoff", "default");
@@ -813,6 +935,106 @@ int main(int argc, char **argv) {
         int bad = 0; float pk = 0;
         for (int i = 0; i < 4096; i++) { if (!isfinite(buf[i])) bad++; if (i > 2048 && fabsf(buf[i]) > pk) pk = fabsf(buf[i]); }
         CHECK(bad == 0 && pk > 0.01f, "no recovery from a NaN in the filter (%d bad samples, peak %.3f)", bad, pk);
+    }
+    /* Note Priority (Mono): Low: a higher note pressed over a held low one doesn't speak (no pitch, no
+     * new attack); let the low one go and it does. High: the reverse. Last: the newest, as before */
+    {
+        static moono_t m;
+        moono_init(&m, 44100.0f, 7);
+        m.p[MP_PRIO] = 1.0f;
+        moono_note_on(&m, 48, 100);
+        const int st = m.aenv.stage;
+        moono_note_on(&m, 60, 100);
+        CHECK(m.pitch_target == 48.0f && moono_sounding_note(&m) == 48, "Low: 48 held, 60 pressed: 48 sounds (%.0f)", m.pitch_target);
+        CHECK(m.aenv.stage == st, "Low: the higher note no new attack");
+        moono_note_on(&m, 43, 100);
+        CHECK(m.pitch_target == 43.0f, "Low: a lower one takes over (%.0f)", m.pitch_target);
+        moono_note_off(&m, 43); moono_note_off(&m, 48);
+        CHECK(m.pitch_target == 60.0f, "Low: the low ones let go: 60 (%.0f)", m.pitch_target);
+        moono_all_notes_off(&m);
+        m.p[MP_PRIO] = 2.0f;
+        moono_note_on(&m, 60, 100); moono_note_on(&m, 48, 100);
+        CHECK(m.pitch_target == 60.0f, "High: 60 held, 48 pressed: 60 (%.0f)", m.pitch_target);
+        moono_all_notes_off(&m);
+        m.p[MP_PRIO] = 0.0f;
+        moono_note_on(&m, 60, 100); moono_note_on(&m, 48, 100);
+        CHECK(m.pitch_target == 48.0f, "Last: the newest (%.0f)", m.pitch_target);
+        moono_all_notes_off(&m);
+    }
+    /* Amp Loop: held, the amp envelope attacks and decays again and again (sustain 0: repeating
+     * plucks); off, one; let go, it releases */
+    {
+        static moono_t m;
+        static float buf[44100];
+        for (int lp = 0; lp < 2; lp++) {
+            moono_init(&m, 44100.0f, 7);
+            moono_set(&m, MP_A_ATTACK, 0.2f); moono_set(&m, MP_A_DECAY, 0.3f); moono_set(&m, MP_A_SUSTAIN, 0.0f);
+            moono_set(&m, MP_A_LOOP, (float)lp);
+            moono_note_on(&m, 48, 100);
+            int peaks = 0, up = 0; float prev = 0;
+            for (int b = 0; b < 44100; b += 64) {
+                moono_render(&m, buf, 64);
+                const float v = m.aenv.v;
+                if (v > prev + 1e-5f) up = 1; else if (up && v < prev && prev > 0.9f) { peaks++; up = 0; }
+                prev = v;
+            }
+            if (lp) CHECK(peaks >= 4, "Amp Loop on: a second held, the attack again and again (%d)", peaks);
+            else CHECK(peaks == 1, "Amp Loop off: one attack (%d)", peaks);
+            moono_note_off(&m, 48);
+            CHECK(m.aenv.stage == 3, "let go: it releases");
+        }
+    }
+    /* the FX page's COMP and COLR (mglue): off = untouched; COMP keeps the level; a pluck's front a
+     * touch proud at most; COLR: iron on a bass note, hardly any on a high one */
+    {
+        static mglue_t g;
+        static float a[44100 * 2], b[44100 * 2];
+        const int n = 44100 * 2;
+        for (int i = 0; i < n; i++) {                     /* plucks: 1 ms up, decaying, 4 a second */
+            int k = i % 11025; float env = (k < 44 ? k / 44.0f : expf(-(k - 44) / 4000.0f));
+            a[i] = 0.4f * env * sinf(2 * 3.14159265f * 220.0f * i / 44100.0f);
+        }
+        memcpy(b, a, sizeof a); mglue_init(&g, 44100.0f);
+        for (int i = 0; i < n; i += 128) mglue_process(&g, 0.0f, 0.0f, 0.0f, b + i, 128);
+        CHECK(!memcmp(a, b, sizeof a), "COMP 0, COLR 0: untouched");
+        memcpy(b, a, sizeof a); mglue_init(&g, 44100.0f);
+        for (int i = 0; i < n; i += 128) mglue_process(&g, 1.0f, 0.0f, 0.0f, b + i, 128);
+        double ra = 0, rb = 0; float proud = -99;
+        for (int i = 44100; i < n; i++) {
+            ra += a[i] * a[i]; rb += b[i] * b[i];
+            if (fabsf(a[i]) > 0.05f) { float d = 20 * log10f(fabsf(b[i]) / fabsf(a[i])); if (d > proud) proud = d; }
+        }
+        float lv = (float)(10 * log10(rb / ra));
+        CHECK(fabsf(lv) < 3.0f, "COMP 10 keeps a pluck's level (%.1f dB)", lv);
+        CHECK(proud < 4.5f, "nothing more than 4 dB over the dry sound (%.1f dB)", proud);
+        float res[2];
+        for (int t = 0; t < 2; t++) {
+            const float hz = t ? 1000.0f : 55.0f;
+            for (int i = 0; i < n; i++) a[i] = 0.5f * sinf(2 * 3.14159265f * hz * i / 44100.0f);
+            memcpy(b, a, sizeof a); mglue_init(&g, 44100.0f);
+            for (int i = 0; i < n; i += 128) mglue_process(&g, 0.0f, 1.0f, 0.0f, b + i, 128);
+            double num = 0, den = 0, gg; for (int i = 44100; i < n; i++) { num += b[i] * a[i]; den += a[i] * a[i]; }
+            gg = num / den; num = 0; for (int i = 44100; i < n; i++) { double r = b[i] - gg * a[i]; num += r * r; }
+            res[t] = (float)(10 * log10(num / (gg * gg * den) + 1e-20));
+        }
+        CHECK(res[0] > -30.0f && res[0] > res[1] + 15.0f, "COLR: a bass note's iron (%.1f dB) far above a high one's (%.1f dB)", res[0], res[1]);
+    }
+    /* an accent landing on a soft note still releasing: the level glides, no step (it clicked) */
+    {
+        static moono_t m;
+        static float buf[8192];
+        moono_init(&m, 44100.0f, 7);
+        moono_snap(&m, MP_VEL_AMP, 1.0f); moono_snap(&m, MP_A_ATTACK, 0.0f); moono_snap(&m, MP_A_RELEASE, 0.6f);
+        moono_snap(&m, MP_CUTOFF, 0.3f);    /* dark: the waveform is smooth, a step would stand out */
+        moono_note_on(&m, 57, 30); moono_render(&m, buf, 4096); moono_note_off(&m, 57);
+        moono_render(&m, buf, 64);
+        moono_note_on(&m, 69, 127); moono_render(&m, buf, 4096);
+        float worst = 0, typ = 0;
+        for (int i = 2; i < 4096; i++) {
+            float d2 = fabsf(buf[i] - 2 * buf[i - 1] + buf[i - 2]);
+            if (i < 400) { if (d2 > worst) worst = d2; } else if (d2 > typ) typ = d2;
+        }
+        CHECK(worst < 2.0f * typ, "an accent on a releasing note steps (kink %.4f, steady %.4f)", worst, typ);
     }
 #endif
 
@@ -1010,7 +1232,7 @@ int main(int argc, char **argv) {
                 q[MP_DLY_TIME] = 0.4f; q[MP_DLY_FDBK] = 0.7f; q[MP_DLY_TONE] = 0.5f; q[MP_DLY_SPACE] = 0.5f; q[MP_DLY_MIX] = 1.0f;
                 moono_delay_init(&dl, 44100, 7); memset(xin, 0, sizeof xin);
                 for (int k = 0; k < 64; k++) xin[k] = 0.5f * sinf(3.14159265f * k / 64);
-                for (int k = 0; k < 44100 * 2; k += 128) moono_delay_process(&dl, q, 120, xin + k, ol + k, orr + k, 128);
+                for (int k = 0; k < 44100 * 2; k += 128) moono_delay_process(&dl, q, 120, xin + k, NULL, ol + k, orr + k, 128);
                 float tl, tr; moono_delay_times(q, 120, &tl, &tr);
                 int T = (int)(tl * 44100);
                 for (int e = 1; e <= 5 && (e + 1) * T < 44100 * 2; e++) {
@@ -1021,6 +1243,73 @@ int main(int argc, char **argv) {
                 }
             }
             CHECK(worst < 4.0f, "the repeats on time: echoes 1-5 within %.1f ms", worst);
+        }
+        /* Send (user 2026-12-19): MIX at the way in. Turned down after a note, its echoes ring on at their level; up after one, none of it */
+        {
+            static moono_delay_t dl; static float xin[44100], ol[44100], orr[44100]; double e[4] = { 0 };
+            for (int c = 0; c < 4; c++) {                        /* Send 0.5 held; up then down; down then up; Blend 0.5 then 0 */
+                float q[MP_COUNT]; memset(q, 0, sizeof q);
+                q[MP_DLY_TIME] = 0.4f; q[MP_DLY_FDBK] = 0.5f; q[MP_DLY_TONE] = 0.5f; q[MP_DLY_SPACE] = 0.5f; q[MP_DLY_MODE] = c < 3;
+                moono_delay_init(&dl, 44100, 7); memset(xin, 0, sizeof xin);
+                for (int k = 0; k < 2048; k++) xin[k] = 0.3f * sinf(0.06f * k);
+                for (int k = 0; k + 128 <= 44100; k += 128) {
+                    const int late = k >= 4096;
+                    q[MP_DLY_MIX] = c == 0 ? 0.5f : c == 2 ? (late ? 0.5f : 0.0f) : (late ? 0.0f : 0.5f);
+                    moono_delay_process(&dl, q, 120, xin + k, NULL, ol + k, orr + k, 128);
+                    if (late) for (int j = k; j < k + 128; j++) e[c] += ol[j] * ol[j];
+                }
+            }
+            CHECK(e[0] > 0.1 && fabs(e[1] / e[0] - 1.0) < 0.01, "Send, MIX down after the note: its echoes ring on (%.3f)", e[1] / e[0]);
+            CHECK(e[2] < 1e-4 * e[0] && e[3] < 0.01 * e[0], "Send, up after it: none of it; Blend, down: gone (%.2g, %.2g)", e[2] / e[0], e[3] / e[0]);
+        }
+        /* Type Dub (user 2026-12-19): the repeats last at least as long as Clean's, keep the note's lows, and full feedback stays bounded */
+        {
+            static moono_delay_t dl; static float xin[220500], ol[220500], orr[220500]; double lo[2][2] = { { 0 } }, all[2][2] = { { 0 } }; float pk = 0;
+            for (int c = 0; c < 3; c++) {                        /* Clean; Dub; Dub at full feedback */
+                float q[MP_COUNT]; memset(q, 0, sizeof q);
+                q[MP_DLY_TIME] = 0.6f; q[MP_DLY_FDBK] = c == 2 ? 1.0f : 0.6f; q[MP_DLY_TONE] = 0.5f; q[MP_DLY_SPACE] = 0.5f; q[MP_DLY_MODE] = 1; q[MP_DLY_MIX] = 1; q[MP_DLY_TYPE] = c > 0;
+                float tl, tr; moono_delay_times(q, 120, &tl, &tr); const int T = (int)(tl * 44100);
+                moono_delay_init(&dl, 44100, 7); memset(xin, 0, sizeof xin);
+                for (int k = 0; k < 8000; k++) xin[k] = expf(-k / 2000.0f) * (0.35f * sinf(0.0114f * k) + 0.35f * sinf(0.114f * k));   /* 80 and 800 Hz */
+                for (int k = 0; k + 128 <= 220500; k += 128) moono_delay_process(&dl, q, 120, xin + k, NULL, ol + k, orr + k, 128);
+                if (c == 2) { for (int k = 8000; k < 220416; k++) pk = fmaxf(pk, fabsf(ol[k])); break; }
+                for (int e = 0; e < 2; e++) { float y = 0, z = 0; const int from = (e ? 6 : 1) * T; for (int k = from; k < from + T; k++) { y += 0.025f * (ol[k] - y); z += 0.025f * (y - z); lo[c][e] += z * z; all[c][e] += ol[k] * ol[k]; } }
+            }
+            CHECK(all[1][1] / all[1][0] >= all[0][1] / all[0][0], "Dub: its repeats last (%.4f, Clean %.4f)", all[1][1] / all[1][0], all[0][1] / all[0][0]);
+            CHECK(lo[1][1] / lo[1][0] > lo[0][1] / lo[0][0], "Dub: the note's lows last too (%.4f, Clean %.4f)", lo[1][1] / lo[1][0], lo[0][1] / lo[0][0]);
+            CHECK(pk > 0.05f && pk < 1.0f, "Dub, full feedback: rings, bounded (%.2f)", pk);
+            {   /* Tone up, in Dub: thinner (user 2026-12-19): the second echo's lows go, its mids stay; full feedback still rings, bounded */
+                double b[2][2] = { { 0 } }; float top = 0;
+                for (int c = 0; c < 3; c++) {                    /* the centre; full up; full up at full feedback */
+                    float q[MP_COUNT]; memset(q, 0, sizeof q);
+                    q[MP_DLY_TIME] = 0.6f; q[MP_DLY_FDBK] = c == 2 ? 1.0f : 0.6f; q[MP_DLY_TONE] = c ? 1.0f : 0.5f; q[MP_DLY_SPACE] = 0.5f; q[MP_DLY_MODE] = 1; q[MP_DLY_MIX] = 1; q[MP_DLY_TYPE] = 1;
+                    float tl, tr; moono_delay_times(q, 120, &tl, &tr); const int T = (int)(tl * 44100);
+                    moono_delay_init(&dl, 44100, 7); memset(xin, 0, sizeof xin);
+                    for (int k = 0; k < 8000; k++) xin[k] = expf(-k / 2000.0f) * (0.35f * sinf(0.0114f * k) + 0.35f * sinf(0.114f * k));
+                    for (int k = 0; k + 128 <= 220500; k += 128) moono_delay_process(&dl, q, 120, xin + k, NULL, ol + k, orr + k, 128);
+                    if (c == 2) { for (int k = 176400; k < 220416; k++) top = fmaxf(top, fabsf(ol[k])); break; }
+                    float y = 0, z = 0;
+                    for (int k = 2 * T; k < 3 * T; k++) { y += 0.025f * (ol[k] - y); z += 0.025f * (y - z); b[c][0] += z * z; b[c][1] += (ol[k] - y) * (ol[k] - y); }
+                }
+                CHECK(b[1][0] < 0.05 * b[0][0] && b[1][1] > 0.1 * b[0][1], "Dub, Tone up: thin (lows x%.4f, mids x%.2f)", b[1][0] / b[0][0], b[1][1] / b[0][1]);
+                CHECK(top > 0.05f && top < 1.0f, "Dub, Tone up, full feedback: rings, bounded (%.2f)", top);
+            }
+            {   /* a loud bass note stays a bass note (user 2026-12-19: "too crunchy on bassy material"): 55 Hz, its harmonics (were 0.26) */
+                float q[MP_COUNT]; memset(q, 0, sizeof q);
+                q[MP_DLY_TIME] = 0.6f; q[MP_DLY_TONE] = 0.5f; q[MP_DLY_SPACE] = 0.5f; q[MP_DLY_MIX] = 1; q[MP_DLY_TYPE] = 1;   /* Blend, wet alone */
+                moono_delay_init(&dl, 44100, 7);
+                const double w = 2 * 3.14159265358979 * 55 / 44100;
+                for (int k = 0; k < 220500; k++) xin[k] = 0.6f * (float)sin(w * k);
+                for (int k = 0; k + 128 <= 220500; k += 128) moono_delay_process(&dl, q, 120, xin + k, NULL, ol + k, orr + k, 128);
+                double h1 = 0, hs = 0; const int from = 88200, n = 8018;   /* ten cycles, windowed: its harmonics (the wow bends it, so no fit to a steady sine) */
+                for (int h = 1; h <= 20; h++) {
+                    double c = 0, s = 0;
+                    for (int k = 0; k < n; k++) { const double g = (0.5 - 0.5 * cos(2 * 3.14159265358979 * k / n)) * ol[from + k]; c += g * cos(h * w * k); s += g * sin(h * w * k); }
+                    if (h == 1) h1 = c * c + s * s; else hs += c * c + s * s;
+                }
+                const double lvl = 4 * sqrt(h1) / n, bad = sqrt(hs / h1);
+                CHECK(lvl > 0.2 && bad < 0.08, "Dub: a loud bass note doesn't break up (%.3f, level %.2f)", bad, lvl);
+            }
         }
         /* Space synced: in steps, each ratio over its seventh of the knob */
         {

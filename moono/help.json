@@ -16,7 +16,7 @@
             "title": "Moving around",
             "lines": [
                 "Jog or < >: pages,",
-                "PLAY to MACRO.",
+                "MAIN to MISC.",
                 "Touch a knob: value.",
                 "Turn: its picture.",
                 "Shift + turn: finer.",
@@ -30,10 +30,10 @@
                 "save as a new one.",
                 "Delete + touch a",
                 "knob: its default.",
-                "Hold Delete alone:",
-                "clear the track's",
-                "steps and Moono",
-                "automation."
+                "Delete + a mode",
+                "button: clear the",
+                "track's steps and",
+                "Moono automation."
             ]
         },
         {
@@ -57,17 +57,22 @@
             "title": "Pages",
             "children": [
                 {
-                    "title": "PLAY",
+                    "title": "MAIN",
                     "lines": [
                         "Cutoff, Resonance,",
                         "Env Amt, F Decay,",
-                        "Glide, Age, Drive,",
+                        "BRIT brightness, LEN",
+                        "envelopes (macros,",
+                        "centre off), Drive,",
                         "Level.",
                         "Shift: ENV key track,",
-                        "DRIV bass comp, GLID",
-                        "legato. A dot marks",
-                        "a Shift layer. CUT,",
-                        "RES: Shift is finer."
+                        "fDEC shape, DRIV bass",
+                        "comp. Shift + turn",
+                        "BRIT, LEN: momentary,",
+                        "back when you let go.",
+                        "A dot marks a Shift",
+                        "layer. CUT, RES:",
+                        "Shift is finer."
                     ]
                 },
                 {
@@ -126,7 +131,7 @@
                     ]
                 },
                 {
-                    "title": "MOD",
+                    "title": "LFO",
                     "lines": [
                         "LFO wave and rate.",
                         "Shift + Rate: Time",
@@ -136,10 +141,11 @@
                         "Half. Pol: Bipolar,",
                         "or Unipolar: up only.",
                         "Fade: left in,",
-                        "right out. Ctrl:",
-                        "always, wheel,",
-                        "pressure, off.",
-                        "Vibrato, LFO>Filter."
+                        "right out.",
+                        "Vibrato, LFO>Filter.",
+                        "LFO>: the LFO on a",
+                        "control (Shift + turn",
+                        "picks it)."
                     ]
                 },
                 {
@@ -171,25 +177,39 @@
                     ]
                 },
                 {
-                    "title": "MACRO",
+                    "title": "FILTER",
                     "lines": [
-                        "Top: the sound's",
-                        "macros, centre off",
-                        "(struck out), turn",
-                        "either way. 1 BRIT",
-                        "brightness, 2 LEN",
-                        "envelopes, 3 THIK",
-                        "drive, detune, sub.",
-                        "4 PRES: pressure to",
-                        "the filter.",
-                        "Bottom: playing.",
+                        "Cutoff, Resonance,",
+                        "Key track (from C1),",
+                        "GRIT: Grit or Clean.",
+                        "FFM: filter FM, its",
+                        "SRC: Osc 2, Noise or",
+                        "Both, FCOL: the",
+                        "noise's colour (dark:",
+                        "a wobble, bright:",
+                        "fizz). PRES: pressure",
+                        "to the filter."
+                    ]
+                },
+                {
+                    "title": "MISC",
+                    "lines": [
+                        "How your playing",
+                        "moves the sound.",
+                        "GLID glide (Shift:",
+                        "legato), AGE, MOD>:",
+                        "the wheel or pressure",
+                        "on a control.",
                         "VELF, VELA: velocity",
                         "to filter and amp.",
-                        "VEL>: velocity, KEY>:",
-                        "the note from middle",
-                        "C, push a control.",
-                        "Shift + turn VEL> or",
-                        "KEY>: which one."
+                        "VEL>: softer notes",
+                        "push a control (full",
+                        "velocity: as set).",
+                        "KEY>: notes above C1",
+                        "push it, as a Moog's",
+                        "keyboard does.",
+                        "Shift + turn MOD>,",
+                        "VEL> or KEY>: which."
                     ]
                 }
             ]

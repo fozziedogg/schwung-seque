@@ -931,6 +931,21 @@ static void test_arp_live(void) {
     }
     CHECK(first == 60);                          /* from its first note */
     CHECK(second - at > 0 && labs((second - at) - (long)(SR * 60.0 / (120.0 * 4.0))) <= BLOCK);   /* then a 1/16 apart: on the grid */
+    /* Latched, its steps are ignored (user 2026-12-18); latched with no notes, or unlatched, they play */
+    for (int c = 0; c < 3; c++) {                /* 0 latched notes, 1 latch with none, 2 unlatched again */
+        reset(ENG_SRC_INTERNAL);
+        for (int i = 0; i < 16; i++) { const int32_t nt = 40; eng_set_step(&eng, 0, i, 100, 1, 0, 0, 100, 1, 0, NULL, 0); eng_set_step(&eng, 2, i, 100, 2, 0, 0, 100, 1, 0, &nt, 1); }
+        eng_set_arp(&eng, 2, 1, ARP_UP, 6, 1, 0, 1, 50);
+        eng_set_latch(&eng, 2, 1);
+        if (c != 1) { eng_arp_press(&eng, 2, 60, 100); eng_arp_release(&eng, 2, 60); }
+        if (c == 2) eng_set_latch(&eng, 2, 0);
+        const int from = nwire;
+        eng_play(&eng, 1);
+        run_blocks(SR / 2 / BLOCK);
+        int steps = 0, live = 0;
+        for (int i = from; i < nwire; i++) if ((wire[i].p[1] & 0xF0) == 0x90 && wire[i].p[3]) { steps += wire[i].p[2] == 40; live += wire[i].p[2] == 60; }
+        CHECK(c == 0 ? steps == 0 && live >= 3 : steps >= 3 && live == 0);
+    }
 
 }
 

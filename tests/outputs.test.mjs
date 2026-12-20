@@ -8,11 +8,11 @@ import { setDevices, validDevice } from "../src/lib/devices.mjs";
 
 const track = (o) => Object.assign(createTrack(), o);
 
-test("Output: MOVE T1-4, USB 1-16, MOONO, and each track finds its own entry", () => {
-    assert.equal(OUT_CHOICES.length, 21);
-    assert.deepEqual([OUT_CHOICES[0].label, OUT_CHOICES[4].label, OUT_CHOICES[19].label, OUT_CHOICES[20].label], ["MOVE T1", "USB 1", "USB 16", "MOONO"]);
+test("Output: MOVE T1-4, USB 1-16, MOONO, DROMO, and each track finds its own entry", () => {
+    assert.equal(OUT_CHOICES.length, 22);
+    assert.deepEqual([OUT_CHOICES[0].label, OUT_CHOICES[4].label, OUT_CHOICES[19].label, OUT_CHOICES[20].label, OUT_CHOICES[21].label], ["MOVE T1", "USB 1", "USB 16", "MOONO", "DROMO"]);
     for (const [i, c] of OUT_CHOICES.entries()) {
-        const tr = track({ output: c.out, midiCh: c.ch < 0 ? 0 : c.ch });
+        const tr = track({ output: c.out, midiCh: c.ch < 0 ? 0 : c.ch, dfam: c.dfam ? 1 : 0 });
         assert.equal(outChoice(tr), i, c.label);
     }
 });

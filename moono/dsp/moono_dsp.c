@@ -18,6 +18,16 @@
 #include <string.h>
 
 #define PI_F 3.14159265358979f
+#define RES_TUNE 0.0533f   /* octaves per unit of loop gain past 3.9: self-oscillation in tune (within 6 cents to 1.3 kHz; was 40-45 flat) */
+/* the oscillators reach the ladder through a coupling capacitor, as on a Minimoog: 18 Hz, one pole.
+ * The saw's ramp curves after each reset (its crest 2.25 -> 3.06 at C1; Diva 3.16): low notes punch. */
+#define AC_HZ       23.0f      /* (with the DC blocker's 3: as the 18 and 8 it was tuned at) */
+/* squares, pulses and the square Subs have their own, as measured off a Moog Grandmother (user 2026-12-19, blind A/B/C: "low end
+ * and rounder top"): lower, so a low note's tops stay flat and its fundamental whole, and their edges rounded, two poles */
+#define SQ_HZ       5.0f
+#define SQ_TOP_HZ   15600.0f
+#define DC_HZ       3.0f
+#define SQUARISH(w) ((w) >= 2 && (w) != W_SHARK)
 
 /* ---- small math ---------------------------------------------------------------------------- */
 
@@ -78,6 +88,15 @@ static inline float wrap1(float t) { return t >= 1.0f ? t - 1.0f : t < 0.0f ? t 
 #define W_SHARK    4
 #define W_NARROW   5
 
+/* the triangle as a real DFAM's (Dromo's vco(), measured off recordings of two): its corners rounded, rising 51 % of the cycle, so
+ * a quiet row of even harmonics; the Sub's Tri too. (A perfect one before. User 2026-12-19, by ear, A/B: "softer on some things
+ * and warmer on others"; the saw and pulse already as a Mother-32's) */
+#define TRI_UP 0.51f
+static inline float tri_round(float p) {
+    const float x = p < TRI_UP ? p * (2.0f / TRI_UP) - 1.0f : 1.0f - (p - TRI_UP) * (2.0f / (1.0f - TRI_UP)), q = x * x;
+    return 1.074f * x * (1.0f - q * (0.085f + 0.052f * q));
+}
+#define TRI_END 0.5209f   /* (the rounding's slope at the corners) */
 /* one oscillator sample at phase p (0..1), increment dt, wave 0 tri 1 saw 2 square 3 pulse 4 shark 5 narrow */
 static inline float osc_sample(float p, float dt, int wave, float w) {
     switch (wave) {
@@ -89,8 +108,8 @@ static inline float osc_sample(float p, float dt, int wave, float w) {
         return v;
     }
     case 0: {
-        float v = 1.0f - 4.0f * fabsf(p - 0.5f);                 /* -1 at 0, +1 at 0.5 */
-        v += 4.0f * dt * (blamp(p, dt) - blamp(wrap1(p + 0.5f), dt));
+        float v = tri_round(p);
+        v += TRI_END * (1.0f / TRI_UP + 1.0f / (1.0f - TRI_UP)) * dt * (blamp(p, dt) - blamp(wrap1(p - TRI_UP + 1.0f), dt));
         return v;
     }
     case 1:
@@ -107,7 +126,7 @@ static inline float osc_sample(float p, float dt, int wave, float w) {
 /* the same waves without band-limiting: Osc 2 in Lo, and under Sync (which band-limits itself) */
 static inline float osc_naive(float p, int wave, float w) {
     switch (wave) {
-    case 0: return 1.0f - 4.0f * fabsf(p - 0.5f);
+    case 0: return tri_round(p);
     case 1: return 2.0f * p - 1.0f;
     case W_SHARK: return p < SHARK_RISE ? -1.0f + 2.0f * p / SHARK_RISE : 1.0f - 2.0f * (p - SHARK_RISE) / (1.0f - SHARK_RISE);
     default:
@@ -210,7 +229,11 @@ static float knob_time_dr(float x) { return 0.005f * powf(10.0f, x * 3.3f); } /*
  *   about 11 % of its charge and lag behind it. After a fast attack they pull the level down
  *   quickly before the decay proper: the snap of a Moog pluck. They also leave a small, slow
  *   tail at the end of a release.
+ * - falling to silence, the loudness contour aims under it (AMP_UNDER) and stops dead there, as measured off a Mother-32 (0.13;
+ *   a Grandmother about 0.5): notes end, no faint tail under the next one. Half way down comes when it did. (User 2026-12-19,
+ *   of three endings by ear: "mother 32 since it's in the middle")
  * The capacitor's own times are shortened (0.885 / 0.85 / 0.893) so the totals match the knob. */
+#define AMP_UNDER 0.15f
 static const double ABSORB_C[3] = { 0.769e-6, 0.202e-6, 0.223e-6 };   /* F, across 10 uF */
 static const double ABSORB_R[3] = { 779.0, 28.26e3, 237.6e3 };        /* ohm */
 
@@ -237,18 +260,30 @@ static inline float env_tick(moono_env_t *e) {
         if (e->v >= 1.0f) { e->v = 1.0f; e->stage = 2; }
         break;
     case 2:
-        if (e->dshape > 0.0f && e->v > e->sus) {   /* percussive: faster the further it has to fall */
+        if (e->under > 0.0f && e->sus < 0.1f && !e->loop) {   /* to silence, or near it: less so the higher SUS, none from 0.1; a percussive one keeps its tail */
+            const float q = (1.0f - 10.0f * e->sus) * (1.0f - e->dshape * (1.0f / 12.0f)), aim = e->sus - e->under * q;
+            float c = 1.0f + (e->fall - 1.0f) * q;
+            if (e->dshape > 0.0f && e->v > e->sus) { const float x = (e->v - e->sus) / (1.0f - e->sus + 1e-4f); c += e->dshape * x * x; }
+            c *= e->cd;
+            e->v += (aim - e->v) * (c > 0.5f ? 0.5f : c);
+            if (e->v < e->sus) { e->v = e->sus; if (e->sus < 1e-4f) e->u[0] = e->u[1] = e->u[2] = 0.0f; }
+        } else if (e->dshape > 0.0f && e->v > e->sus) {   /* percussive: faster the further it has to fall */
             float x = (e->v - e->sus) / (1.0f - e->sus + 1e-4f);
             float c = e->cd * (1.0f + e->dshape * x * x);
             e->v += (e->sus - e->v) * (c > 0.5f ? 0.5f : c);
         } else e->v += (e->sus - e->v) * e->cd;
+        /* Loop: where the decay's knob time ends (-26 dB of the way), attack again from there */
+        if (e->loop && e->v - e->sus < 0.05f * (1.0f - e->sus) + 1e-4f && e->sus < 0.98f) e->stage = 1;
         break;
     case 4:   /* ENV RESET: fall to silence quickly (no click), forget the absorbed charge, attack */
         e->v -= e->v * e->cdump;
         if (e->v < 1e-3f) { e->v = e->u[0] = e->u[1] = e->u[2] = 0.0f; e->stage = 1; }
         return e->v;
     case 3:
-        e->v -= e->v * e->cr;
+        if (e->under > 0.0f) {
+            e->v -= (e->v + e->under) * e->cr * e->fall;
+            if (e->v <= 0.0f) { e->v = e->u[0] = e->u[1] = e->u[2] = 0.0f; e->stage = 0; return 0.0f; }
+        } else e->v -= e->v * e->cr;
         if (e->v < 1e-6f && fabsf(e->u[0]) + fabsf(e->u[1]) + fabsf(e->u[2]) < 1e-5f) {
             e->v = e->u[0] = e->u[1] = e->u[2] = 0.0f;
             e->stage = 0;
@@ -284,6 +319,8 @@ static void update_derived(moono_t *m) {
     env_times(&m->aenv, 1.40f, m->p[MP_A_ATTACK], m->p[MP_A_DECAY], m->p[MP_A_SUSTAIN], m->p[MP_A_RELEASE], m->sr);
     m->fenv.dshape = 12.0f * (1.0f - m->p[MP_F_DSHAPE]);   /* turned down: percussive (user 2026-12-11) */
     m->aenv.dshape = 12.0f * (1.0f - m->p[MP_A_DSHAPE]);
+    m->aenv.under = AMP_UNDER; m->aenv.fall = 0.8231f;   /* log2((1 + AMP_UNDER) / (0.5 + AMP_UNDER)) */
+    m->aenv.loop = m->p[MP_A_LOOP] >= 0.5f; m->fenv.loop = m->p[MP_F_LOOP] >= 0.5f;
     float g = m->p[MP_GLIDE];
     m->g_att = 1.0f - expf(-1.0f / (0.003f * m->sr));   /* Para: an oscillator's gate opens in ~3 ms */
     /* Age: the drift glides to its targets in 0.7 s at 0, 0.3 s at 10 */
@@ -308,6 +345,7 @@ void moono_snap(moono_t *m, int id, float v) {
     case MP_DRIVE:     m->k_drive = m->s_drive = v; break;
     case MP_OSC2_TUNE: m->s_tune = v; break;
     case MP_PW:        m->s_pw = v; break;
+    case MP_PW2:       m->s_pw2 = v; break;
     default: break;
     }
 }
@@ -322,7 +360,10 @@ void moono_set(moono_t *m, int id, float v) {
         int os = v < 0.5f ? 1 : v < 1.5f ? 2 : 4;
         if (os != m->os) {
             m->os = os; m->fs = m->sr * os;
-            m->dc_a = 1.0f - 2.0f * PI_F * 8.0f / m->fs;   /* DC blocker at 8 Hz */
+            m->dc_a = 1.0f - 2.0f * PI_F * DC_HZ / m->fs;   /* DC blocker */
+            m->ac_a = expf(-2.0f * PI_F * AC_HZ / m->fs);
+            m->sq_a = expf(-2.0f * PI_F * SQ_HZ / m->fs);
+            m->sq_c = 1.0f - expf(-2.0f * PI_F * SQ_TOP_HZ / m->fs);
         }
     }
     update_derived(m);
@@ -361,6 +402,7 @@ int moono_set_by_key(moono_t *m, const char *key, const char *val) {
 
 void moono_init(moono_t *m, float sr, uint32_t seed) {
     memset(m, 0, sizeof *m);
+    m->lout_id = -1;
     m->sr = sr;
     m->rng = seed ? seed : 0x12345678u;
     m->os = 0;
@@ -370,12 +412,15 @@ void moono_init(moono_t *m, float sr, uint32_t seed) {
     m->smooth_a = 1.0f - expf(-(float)MOONO_CTRL / (0.006f * sr));
     m->smooth_k = 1.0f - expf(-(float)MOONO_CTRL / (0.020f * sr));
     m->smooth_m = 1.0f - expf(-(float)MOONO_CTRL / (0.015f * sr));
+    m->vel_c = 1.0f - expf(-1.0f / (0.002f * sr));                  /* per sample */
+    m->vel_cs = 1.0f - expf(-(float)MOONO_CTRL / (0.002f * sr));    /* per tick */
     m->lfo_fade = 1.0f;
     m->bpm = 120.0f; m->beat = -1.0;
     m->lfo_rng = (seed ? seed : 0x12345678u) ^ 0x9e3779b9u;
+    m->fm_rng = (seed ? seed : 0x12345678u) ^ 0x85ebca6bu;
     m->s_cut = m->p[MP_CUTOFF]; m->s_emph = m->p[MP_EMPHASIS]; m->s_contour = m->p[MP_CONTOUR];
     m->k_cut = m->p[MP_CUTOFF]; m->k_emph = m->p[MP_EMPHASIS]; m->k_contour = m->p[MP_CONTOUR]; m->k_drive = m->p[MP_DRIVE];
-    m->s_drive = m->p[MP_DRIVE]; m->s_tune = m->p[MP_OSC2_TUNE]; m->s_pw = m->p[MP_PW];
+    m->s_drive = m->p[MP_DRIVE]; m->s_tune = m->p[MP_OSC2_TUNE]; m->s_pw = m->p[MP_PW]; m->s_pw2 = m->p[MP_PW2];
     m->s_bc = m->p[MP_BASS_COMP]; m->s_level = m->p[MP_LEVEL];
     m->s_l1 = m->p[MP_OSC1_LVL]; m->s_l2 = m->p[MP_OSC2_LVL];
     m->s_lsub = m->p[MP_SUB_LVL]; m->s_lnoise = m->p[MP_NOISE_LVL];
@@ -431,6 +476,7 @@ static void trigger(moono_t *m, int oscs) {   /* oscs: the oscillators taking a 
          * note still sounding keeps it: no click.) */
         if (m->aenv.v < 1e-3f && oscs == 3) {
             memset(m->st, 0, sizeof m->st); memset(m->y_est, 0, sizeof m->y_est);
+            m->ac_x = m->ac_y = m->sq_x = m->sq_y = 0.0f; memset(m->sq_e, 0, sizeof m->sq_e);   /* (and the coupling capacitors) */
             m->o2_prev = 0.0f; m->o2_res = 0.0f; m->dc_x = m->dc_y = 0.0f;
         }
     }
@@ -462,16 +508,28 @@ static int para_on(moono_t *m, int note) {
     return take;
 }
 
+/* Mono: which held note sounds (Priority, user 2026-12-15): the last pressed, the lowest (a
+ * Minimoog's: hold a bass note and the ones tapped above it don't speak) or the highest */
+static int mono_note(const moono_t *m) {
+    const int pr = (int)m->p[MP_PRIO];
+    int n = m->stack[m->nstack - 1];
+    if (pr == 1) { for (int i = 0; i < m->nstack; i++) if (m->stack[i] < n) n = m->stack[i]; }
+    else if (pr == 2) { for (int i = 0; i < m->nstack; i++) if (m->stack[i] > n) n = m->stack[i]; }
+    return n;
+}
+
 void moono_note_on(moono_t *m, int note, int velocity) {
     if (velocity <= 0) { moono_note_off(m, note); return; }
     int was_held = m->nstack > 0;
     const int mode = voice_mode(m);
     const float t1 = m->pitch_target, t2 = m->pitch2_target;
+    const int before = was_held && mode == 0 ? mono_note(m) : -1;
     stack_remove(m, note);
     if (m->nstack == MOONO_STACK) memmove(m->stack, m->stack + 1, MOONO_STACK - 1), m->nstack--;
     m->stack[m->nstack++] = (uint8_t)note;
     int oscs = 3;
-    if (mode == 0) m->pitch_target = m->pitch2_target = (float)note;
+    if (mode == 0 && was_held && m->p[MP_PRIO] >= 0.5f && mono_note(m) == before) return;   /* Low / High: not this one: held, silent */
+    if (mode == 0) m->pitch_target = m->pitch2_target = (float)mono_note(m);
     else if (mode == 1) {
         duo_assign(m);
         if (was_held) oscs = (m->pitch_target != t1 ? 1 : 0) | (m->pitch2_target != t2 ? 2 : 0);
@@ -483,6 +541,10 @@ void moono_note_on(moono_t *m, int note, int velocity) {
         if (m->p[MP_GLIDE] <= 0.0f || !was_held) { if (oscs & 1) m->pitch = m->pitch_target; if (oscs & 2) m->pitch2 = m->pitch2_target; }
     }
     m->vel = velocity / 127.0f;
+    /* from silence the note takes its velocity at once; on a note still sounding (its release, a
+     * legato line) the level glides there over ~2 ms: an accent after soft notes clicked (user
+     * 2026-12-15, a melody's high accents; Osc Reset only hid it) */
+    if (m->aenv.v < 1e-3f) m->vel_snap = 1;
     m->press = 0.0f;                                      /* a new pad starts unpressed */
     if (!was_held && m->p[MP_GLIDE] <= 0.0f) { m->pitch = m->pitch_target; m->pitch2 = m->pitch2_target; }
     if (!was_held || m->p[MP_LEGATO] < 0.5f) trigger(m, mode ? oscs : 3);
@@ -508,7 +570,7 @@ void moono_note_off(moono_t *m, int note) {
         }
     }
     if (m->nstack > 0) {
-        if (mode == 0) m->pitch_target = m->pitch2_target = (float)m->stack[m->nstack - 1];  /* back to the held note, no retrigger */
+        if (mode == 0) m->pitch_target = m->pitch2_target = (float)mono_note(m);            /* back to the held note, no retrigger */
         else if (mode == 1) duo_assign(m);
         return;
     }
@@ -536,7 +598,7 @@ float moono_lfo_value(const moono_t *m) { return (int)m->p[MP_LFO_TRIG] == LFO_H
 
 void moono_pressure(moono_t *m, float v) { if (isfinite(v)) m->press = clampf(v, 0.0f, 1.0f); }
 void moono_modwheel(moono_t *m, float v) { if (isfinite(v)) m->wheel = clampf(v, 0.0f, 1.0f); }
-int moono_sounding_note(const moono_t *m) { return m->nstack > 0 ? m->stack[m->nstack - 1] : -1; }
+int moono_sounding_note(const moono_t *m) { return m->nstack <= 0 ? -1 : voice_mode(m) == 0 ? mono_note(m) : m->stack[m->nstack - 1]; }
 
 /* ---- ladder models ---------------------------------------------------------------------------
  * All three take x (the input in the ladder's units, ~1 = the knee), per-stage coefficients
@@ -612,8 +674,15 @@ static inline float ladder_stages(moono_t *m, float x, const float *G, float k, 
 
 /* ---- render --------------------------------------------------------------------------------- */
 
-#define LADDER_IN   0.55f     /* mixer units -> ladder units at DRIVE 0 */
+/* mixer units -> ladder units at DRIVE 0. Was 0.55: a full-level oscillator overdrove the ladder, so
+ * high resonance smeared over two harmonics that beat once a cycle ("struggling to establish the
+ * note"); 7 dB less, the resonance sings one harmonic, as Diva's Minimoog-style ladder measured
+ * (user 2026-12-15: "much closer", "all better"). The output takes it back: as loud as before. */
+#define LADDER_IN   0.2475f
 #define HISS        1.5e-5f   /* the mixer's own noise floor: the ladder sings from it */
+/* keytracking's pivot: C1 (Move's naming; MIDI 36), as a Minimoog's keyboard voltage starts at its
+ * bottom key: the cutoff as set there, higher notes brighter (user 2026-12-14; was middle C) */
+#define KT_PIVOT    36.0f
 #define VEL_FILT_OCT 3.0f   /* Vel>Filt: velocity 1 -> up to 2 x this many octaves under the cutoff */
 /* VELF, VELA, KTRK: the top of each knob reaches further (user 2026-12-12: "more range"), the low
  * end as before: x + x^3 (KTRK, VELF: 200% at full), VELA velocity^(x + 2x^3) (cubed at full). */
@@ -632,9 +701,10 @@ static float lfo_free_hz(float x) {
 }
 /* LFO> / MOD>'s lists, as params.h LFO_DEST_OPTS / MOD_DEST_OPTS (-1: the LFO's own amount) */
 static const int LFO_DEST_IDS[] = { MP_PW, MP_LEVEL, MP_OSC2_TUNE, MP_OSC1_LVL, MP_OSC2_LVL, MP_SUB_LVL, MP_NOISE_LVL,
-                                    MP_EMPHASIS, MP_DRIVE, MP_CONTOUR, MP_PITCH };
+                                    MP_EMPHASIS, MP_DRIVE, MP_CONTOUR, MP_PITCH, MP_OSC2_FFM,
+                                    MP_DLY_TIME, MP_DLY_FDBK, MP_AGE, MP_DLY_SPACE };   /* (new ones last: saved sounds keep theirs) */
 static const int MOD_DEST_IDS[] = { -1, MP_CUTOFF, MP_LFO_PITCH, MP_LFO_FILT, MP_LFO_RATE, MP_PW, MP_LEVEL, MP_EMPHASIS,
-                                    MP_DRIVE, MP_CONTOUR, MP_OSC2_TUNE, MP_NOISE_LVL };
+                                    MP_DRIVE, MP_CONTOUR, MP_OSC2_TUNE, MP_NOISE_LVL, MP_OSC2_FFM };
 #define NLFO_DEST ((int)(sizeof LFO_DEST_IDS / sizeof *LFO_DEST_IDS))
 #define NMOD_DEST ((int)(sizeof MOD_DEST_IDS / sizeof *MOD_DEST_IDS))
 /* where a pushed control is read: its smoothed value, or the parameter itself (read where it's used) */
@@ -681,6 +751,7 @@ static void control_tick(moono_t *m) {
     m->k_drive   += (m->p[MP_DRIVE]     - m->k_drive)   * ak;  m->s_drive   += (m->k_drive   - m->s_drive)   * ak;
     m->s_tune    += (m->p[MP_OSC2_TUNE] - m->s_tune)    * a;
     m->s_pw      += (m->p[MP_PW]        - m->s_pw)      * a;
+    m->s_pw2     += (m->p[MP_PW2]       - m->s_pw2)     * a;
     m->s_bc      += (m->p[MP_BASS_COMP] - m->s_bc)      * a;
     m->s_level   += (m->p[MP_LEVEL]     - m->s_level)   * a;
     m->s_l1      += (m->p[MP_OSC1_LVL]  - m->s_l1)      * a;
@@ -688,7 +759,8 @@ static void control_tick(moono_t *m) {
     m->s_lsub    += (m->p[MP_SUB_LVL]   - m->s_lsub)    * a;
     m->s_lnoise  += (m->p[MP_NOISE_LVL] - m->s_lnoise)  * a;
 
-    const float age = m->p[MP_AGE];
+    /* (LFO> on Age: last tick's offset, as Age is read before the LFO runs) */
+    const float age = m->lout_id == MP_AGE ? clampf(m->p[MP_AGE] + m->lout_d, 0.0f, 1.0f) : m->p[MP_AGE];
     float d1 = drift_tick(&m->drift[0], &m->rng, MOONO_CTRL, m->sr, age);
     float d2 = drift_tick(&m->drift[1], &m->rng, MOONO_CTRL, m->sr, age);
     float df = drift_tick(&m->drift[2], &m->rng, MOONO_CTRL, m->sr, age);
@@ -705,7 +777,7 @@ static void control_tick(moono_t *m) {
     const int mdest = MOD_DEST_IDS[opt_index(m->p[MP_MOD_DEST], NMOD_DEST)];
     float lfo_mult = 1.0f;
     if (mdest < 0) lfo_mult = mamt >= 0.0f ? 1.0f - mamt + mamt * mw : 1.0f + mamt * mw;
-    else mod_push(m, 1, mdest, mamt * mw);
+    else mod_push(m, 1, mdest, (mdest == MP_OSC2_TUNE ? mamt * fabsf(mamt) : mamt) * mw);   /* (a pitch: squared) */
     const int trig = (int)m->p[MP_LFO_TRIG], synced = m->p[MP_LFO_SYNC] >= 0.5f;
     float beats = 4.0f;
     if (synced) {
@@ -746,7 +818,13 @@ static void control_tick(moono_t *m) {
     const int ldest = LFO_DEST_IDS[opt_index(m->p[MP_LFO_DEST], NLFO_DEST)];
     m->lmod_amt = depth * (m->p[MP_LFO_AMT] - 0.5f) * 2.0f;
     m->lmod_id = m->lfo_fast && (ldest == MP_PW || ldest == MP_LEVEL) && m->lmod_amt != 0.0f ? ldest : -1;
-    if (m->lmod_id < 0) mod_push(m, 0, ldest, m->lmod_amt * lfo);
+    const int lout = ldest == MP_AGE || ldest == MP_DLY_TIME || ldest == MP_DLY_FDBK || ldest == MP_DLY_SPACE;
+    m->lout_id = lout ? ldest : -1;
+    m->lout_d = lout ? m->lmod_amt * lfo : 0.0f;
+    if (lout) m->mod_ptr[0] = NULL;
+    /* on a pitch (Tune, Osc 2 Tune) the amount is squared: fine at the bottom (cents), the whole range
+     * at the top (straight, 0.1 was a semitone: user 2026-12-14) */
+    else if (m->lmod_id < 0) mod_push(m, 0, ldest, (ldest == MP_PITCH || ldest == MP_OSC2_TUNE ? m->lmod_amt * fabsf(m->lmod_amt) : m->lmod_amt) * lfo);
     else m->mod_ptr[0] = NULL;
     float lp = m->p[MP_LFO_PITCH], lf = m->p[MP_LFO_FILT], pf = m->p[MP_PRESS_FILT];
     m->fm_p = depth * lp * lp;                                            /* up to an octave */
@@ -755,7 +833,7 @@ static void control_tick(moono_t *m) {
     float mod_semis = l_tick * m->fm_p * 12.0f;
     float mod_oct = l_tick * m->fm_f + m->s_press * pf * pf * 6.0f;
     const int lo2 = m->p[MP_OSC2_LO] >= 0.5f;
-    if (lo2) {   /* Osc 2 in Lo: 0.5..8 Hz on 2TUN, sweeping the filter up to 3 octaves on 2VOL */
+    if (lo2) {   /* Osc 2 in Lo: 0.5..8 Hz on 2TUN, sweeping the filter up to 3 octaves on 2LVL */
         m->lo_ph += 2.0f * exp2f((m->s_tune - 0.5f) * 4.0f) * dt;
         m->lo_ph -= floorf(m->lo_ph);
         mod_oct += osc_naive(m->lo_ph, (int)m->p[MP_OSC2_WAVE], 0.275f) * m->s_l2 * m->s_l2 * 3.0f;
@@ -776,13 +854,14 @@ static void control_tick(moono_t *m) {
 
     /* cutoff, octaves above 20 Hz */
     float env = m->fenv.v;
+    if (m->vel_snap) m->vel_s = m->vel; else m->vel_s += (m->vel - m->vel_s) * m->vel_cs;
     float vf = m->p[MP_VEL_FILT];
-    float amount = m->s_contour * m->s_contour * 9.0f * (1.0f - vf + vf * m->vel);
+    float amount = m->s_contour * m->s_contour * 9.0f * (1.0f - vf + vf * m->vel_s);
     if (m->p[MP_F_INVERT] >= 0.5f) amount = -amount;                   /* the contour closes it instead */
     /* and the cutoff itself: a soft note up to VEL_FILT_OCT octaves darker (full velocity: as set),
      * so velocity reaches the filter with Contour at 0 too (user 2026-12-11: "doesn't do very much") */
-    float oct = m->s_cut * 10.0f + amount * env + reach(vf) * VEL_FILT_OCT * (m->vel - 1.0f)
-              + reach(m->p[MP_KEYTRACK]) * (m->kt_note - 60.0f) / 12.0f
+    float oct = m->s_cut * 10.0f + amount * env + reach(vf) * VEL_FILT_OCT * (m->vel_s - 1.0f)
+              + reach(m->p[MP_KEYTRACK]) * (m->kt_note - KT_PIVOT) / 12.0f
               + age * (0.2f * df + 0.14f * m->note_rnd[2]) + mod_oct;   /* wander +-15 %, each note +-10 % */
     float fc = 20.0f * exp2f(oct);
     float fmax = 0.45f * m->fs < 24000.0f * m->os ? 0.45f * m->fs : 24000.0f * m->os;
@@ -792,11 +871,12 @@ static void control_tick(moono_t *m) {
 
     int n = MOONO_CTRL * m->os;
     for (int i = 0; i < 4; i++) {
-        float fi = fc * (1.0f + age * 0.025f * m->tol[i]);
+        /* self-oscillating, the loop rings flat (45 cents at the top): pulled back into tune */
+        float fi = fc * (1.0f + age * 0.025f * m->tol[i]) * exp2f(RES_TUNE * fmaxf(0.0f, moono_res_k(m->s_emph) - 3.9f));
         float G = tanf(PI_F * clampf(fi, 8.0f, 0.47f * m->fs) / m->fs);
         m->dG[i] = (G - m->G[i]) / n;
     }
-    float k = m->s_emph * 4.6f;
+    float k = moono_res_k(m->s_emph);
     if ((int)m->p[MP_FILTER] == FILTER_LINEAR && k > 3.95f) k = 3.95f;   /* a linear loop past 4 grows without bound */
     m->dk = (k - m->k) / n;
 }
@@ -809,7 +889,7 @@ static void render_ctrl(moono_t *m, float *out) {
     float pw = 0.5f - 0.45f * m->s_pw;          /* Osc 1's pulse width (LFO> at audio rate: per sample) */
     const int lmod = m->lmod_id;
     float tgain = 1.0f;                         /* LFO> on Level at audio rate: the level's gain, per sample */
-    const float pw2 = 0.275f;                   /* Osc 2's pulse: fixed, the old default width */
+    const float pw2 = 0.5f - 0.45f * m->s_pw2;  /* Osc 2's pulse width (0.275 at its default) */
     const float drive = powf(10.0f, m->s_drive * 24.0f / 20.0f);
     const float in_gain = LADDER_IN * drive;
     const int model = (int)m->p[MP_FILTER];
@@ -834,7 +914,9 @@ static void render_ctrl(moono_t *m, float *out) {
      * emphasis, where the loop already saturates). What is left: +1..+4 dB, driven feels louder. */
     const float rise_db = 12.0f * (1.0f - expf(-2.6f * m->s_drive)) * (1.0f - 0.8f * m->s_emph);
     const float comp = powf(10.0f, -0.7f * rise_db / 20.0f);
-    const float vscale = (va > 0.0f ? powf(m->vel > 1e-4f ? m->vel : 1e-4f, va + 2.0f * va * va * va) : 1.0f) * m->s_level * m->s_level * OUT_GAIN * comp;
+    const float vtarget = va > 0.0f ? powf(m->vel > 1e-4f ? m->vel : 1e-4f, va + 2.0f * va * va * va) : 1.0f;
+    if (m->vel_snap) { m->vel_g = vtarget; m->vel_snap = 0; }
+    const float vscale = m->s_level * m->s_level * OUT_GAIN * comp;
     float amp[MOONO_CTRL], ga1[MOONO_CTRL], ga2[MOONO_CTRL];
     const int mode = voice_mode(m);
     /* Para: an oscillator's gate, open while its note is held, closing at A Release when it's let go;
@@ -843,7 +925,8 @@ static void render_ctrl(moono_t *m, float *out) {
     const float t2 = mode < 2 ? 1.0f : m->n2 >= 0 ? 1.0f : m->nstack ? 0.0f : m->g2;
     for (int i = 0; i < MOONO_CTRL; i++) {
         env_tick(&m->fenv);
-        amp[i] = env_tick(&m->aenv) * vscale;
+        m->vel_g += (vtarget - m->vel_g) * m->vel_c;
+        amp[i] = env_tick(&m->aenv) * m->vel_g * vscale;
         m->pitch += (m->pitch_target - m->pitch) * m->glide_coef;
         m->pitch2 += (m->pitch2_target - m->pitch2) * m->glide_coef;
         m->g1 += (t1 - m->g1) * (t1 > m->g1 ? m->g_att : m->aenv.cr);
@@ -858,9 +941,22 @@ static void render_ctrl(moono_t *m, float *out) {
 
     float os_buf[MOONO_CTRL * MOONO_MAX_OS];
     const int sw = (int)m->p[MP_SUB_WAVE];
+    const int sq1 = SQUARISH(w1), sq2 = SQUARISH(w2), sqs = sw == 0 || sw == 3;
     const int fast = m->lfo_fast, uni = m->p[MP_LFO_POL] >= 0.5f;
     float rp = 1.0f, q = 1.0f, lfo_oct = 0.0f, Gm[4];
     const float ffm = m->p[MP_OSC2_FFM] * m->p[MP_OSC2_FFM] * 4.0f;   /* filter FM: octaves per unit of Osc 2 */
+    /* its source: Osc 2 (0), noise (1), both (2, each at 0.7 so the depth stays about the same).
+     * The noise: white through a one-pole, 20 Hz .. 20 kHz, at the base rate, scaled back to Osc 2's
+     * level (a saw's RMS, 0.577) whatever its colour, so Colour changes the character, not the depth */
+    const int fsrc = (int)(m->p[MP_FFM_SRC] + 0.5f);
+    const float w_o2 = fsrc == 0 ? 1.0f : fsrc == 2 ? 0.7f : 0.0f, w_nz = fsrc == 0 ? 0.0f : fsrc == 2 ? 0.7f : 1.0f;
+    const int ffm_on = ffm > 0.0f && (w_nz > 0.0f || !lo2);
+    float nz_a = 0.0f, nz_g = 0.0f;
+    if (ffm_on && w_nz > 0.0f) {
+        const float nfc = fminf(20.0f * exp2f(m->p[MP_FFM_NCOL] * 10.0f), 0.45f * m->sr);
+        nz_a = 1.0f - expf(-6.2831853f * nfc / m->sr);
+        nz_g = w_nz * sqrtf((2.0f - nz_a) / nz_a);        /* white (RMS 0.577) -> 0.577 after the pole */
+    }
     for (int i = 0; i < n; i++) {
         if (fast && i % os == 0) {             /* audio rate: the LFO moves on per base-rate sample */
             m->lfo_ph += m->lfo_inc;
@@ -903,8 +999,10 @@ static void render_ctrl(moono_t *m, float *out) {
         /* the ladder's coefficients: as ramped, moved by the LFO at audio rate, and by Osc 2 (filter FM:
          * its wave, before its level, so a silent Osc 2 can still move the filter; Lo: not an oscillator) */
         const float *G = m->G;
-        if (ffm > 0.0f && !lo2) {
-            float fi = clampf(m->fc_base * exp2f((fast ? lfo_oct : 0.0f) + o2 * ffm), 8.0f, 0.47f * m->fs);
+        if (ffm_on) {
+            if (nz_a > 0.0f && i % os == 0) m->fm_nz += (rnd(&m->fm_rng) - m->fm_nz) * nz_a;   /* base rate */
+            const float src = (lo2 ? 0.0f : w_o2 * o2) + nz_g * m->fm_nz;
+            float fi = clampf(m->fc_base * exp2f((fast ? lfo_oct : 0.0f) + src * ffm), 8.0f, 0.47f * m->fs);
             float qf = tanf(PI_F * fi / m->fs) / m->g_base;
             for (int j = 0; j < 4; j++) Gm[j] = m->G[j] * qf;
             G = Gm;
@@ -925,7 +1023,7 @@ static void render_ctrl(moono_t *m, float *out) {
             float sp = sw < 3 ? 0.5f * p1 + (m->sub > 0.0f ? 0.0f : 0.5f)
                               : 0.25f * p1 + (m->sub > 0.0f ? 0.0f : 0.25f) + (m->sub2 > 0.0f ? 0.0f : 0.5f);
             if (sw == 1 || sw == 4) sb = 1.3f * sinf(6.2831853f * sp);
-            else sb = 1.3f * (sp < 0.5f ? 1.0f - 4.0f * fabsf(sp - 0.25f) : 4.0f * fabsf(sp - 0.75f) - 1.0f);
+            else sb = 1.3f * tri_round(wrap1(sp + 0.25f));
         }
 
         float wn = rnd(&m->rng);
@@ -947,7 +1045,17 @@ static void render_ctrl(moono_t *m, float *out) {
         } else m->noise_lp += (m->nz - m->noise_lp) * noise_a;
 
         const float g1 = ga1[i / os], g2 = ga2[i / os];
+        /* the squares apart: their edges rounded */
+        float sq = 0.0f;
+        if (sq1) { m->sq_e[0] += (o1 - m->sq_e[0]) * m->sq_c; m->sq_e[1] += (m->sq_e[0] - m->sq_e[1]) * m->sq_c; sq += g1 * l1 * m->sq_e[1]; o1 = 0.0f; }
+        if (sq2) { m->sq_e[2] += (o2 - m->sq_e[2]) * m->sq_c; m->sq_e[3] += (m->sq_e[2] - m->sq_e[3]) * m->sq_c; sq += g2 * l2 * m->sq_e[3]; o2 = 0.0f; }
+        if (sqs) { m->sq_e[4] += (sb - m->sq_e[4]) * m->sq_c; m->sq_e[5] += (m->sq_e[4] - m->sq_e[5]) * m->sq_c; sq += g1 * ls * m->sq_e[5]; sb = 0.0f; }
         float mix = g1 * (l1 * o1 + ls * sb) + g2 * l2 * o2 + ln * (1.7f * NOISE_GAIN) * m->noise_lp + HISS * wn;
+        {   /* AC coupling: the squares' and the rest's */
+            const float hq = m->sq_a * (m->sq_y + sq - m->sq_x); m->sq_x = sq; m->sq_y = hq;
+            const float hy = m->ac_a * (m->ac_y + mix - m->ac_x); m->ac_x = mix; m->ac_y = hy;
+            mix = hy + hq;
+        }
         float x = mix * in_gain * mix_in;
         float k = m->k;
         float xb = x * (1.0f + k * m->s_bc * 0.5f);              /* bass compensation */
@@ -1000,11 +1108,12 @@ static void render_ctrl(moono_t *m, float *out) {
 static void recover(moono_t *m) {
     memset(m->st, 0, sizeof m->st);
     memset(m->y_est, 0, sizeof m->y_est);
+    m->ac_x = m->ac_y = m->sq_x = m->sq_y = 0.0f; memset(m->sq_e, 0, sizeof m->sq_e);
     for (int i = 0; i < 2; i++) { memset(m->hb[i].buf, 0, sizeof m->hb[i].buf); m->hb[i].pos = 0; }
-    m->dc_x = m->dc_y = 0.0f; m->noise_lp = 0.0f;
+    m->dc_x = m->dc_y = 0.0f; m->noise_lp = 0.0f; m->fm_nz = 0.0f;
     m->s_cut = m->p[MP_CUTOFF]; m->s_emph = m->p[MP_EMPHASIS]; m->s_contour = m->p[MP_CONTOUR];
     m->k_cut = m->p[MP_CUTOFF]; m->k_emph = m->p[MP_EMPHASIS]; m->k_contour = m->p[MP_CONTOUR]; m->k_drive = m->p[MP_DRIVE];
-    m->s_drive = m->p[MP_DRIVE]; m->s_tune = m->p[MP_OSC2_TUNE]; m->s_pw = m->p[MP_PW];
+    m->s_drive = m->p[MP_DRIVE]; m->s_tune = m->p[MP_OSC2_TUNE]; m->s_pw = m->p[MP_PW]; m->s_pw2 = m->p[MP_PW2];
     m->s_bc = m->p[MP_BASS_COMP]; m->s_level = m->p[MP_LEVEL];
     m->s_l1 = m->p[MP_OSC1_LVL]; m->s_l2 = m->p[MP_OSC2_LVL];
     m->s_lsub = m->p[MP_SUB_LVL]; m->s_lnoise = m->p[MP_NOISE_LVL];
@@ -1019,6 +1128,13 @@ static void recover(moono_t *m) {
     if (!isfinite(m->ph1)) m->ph1 = 0.0f;
     if (!isfinite(m->ph2)) m->ph2 = 0.0f;
     update_derived(m);
+}
+
+const float *moono_fx_params(const moono_t *m, float *q) {
+    memcpy(q, m->p, sizeof(float) * MP_COUNT);
+    if (m->lout_id == MP_DLY_TIME || m->lout_id == MP_DLY_FDBK || m->lout_id == MP_DLY_SPACE)
+        q[m->lout_id] = clampf(q[m->lout_id] + m->lout_d, 0.0f, 1.0f);
+    return q;
 }
 
 void moono_render(moono_t *m, float *out, int frames) {

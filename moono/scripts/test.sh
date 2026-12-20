@@ -7,8 +7,11 @@ make -s build/render
 echo "== engine"
 build/render check
 echo "== plugin (host simulator)"
-cc -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -o build/host_sim tests/host_sim.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c -lm
+cc -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror -o build/host_sim tests/host_sim.c src/plugin.c dsp/moono_dsp.c dsp/moono_cc.c dsp/moono_delay.c dsp/dfam.c -lm
 build/host_sim
+echo "== dfam"
+cc -O2 -std=gnu11 -Wall -Wextra -Werror -o build/dfam_test tests/dfam_test.c dsp/dfam.c -lm
+build/dfam_test
 echo "== contract (Schwung param-pages validator)"
 node tests/validate_contract.mjs
 echo "== screen (ui/)"

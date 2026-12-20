@@ -11,8 +11,8 @@
 #include <stddef.h>
 
 /* LFO> and MOD>'s lists (moono_dsp.c LFO_DEST_IDS / MOD_DEST_IDS, ui/pages.mjs) */
-#define LFO_DEST_OPTS "PW,Level,Osc 2 Tune,Osc 1 Lvl,Osc 2 Lvl,Sub Lvl,Noise Lvl,Res,Drive,Env Amt,Tune"
-#define MOD_DEST_OPTS "LFO Amt,Cutoff,Vibrato,LFO>Filt,LFO Rate,PW,Level,Res,Drive,Env Amt,Osc 2 Tune,Noise Lvl"
+#define LFO_DEST_OPTS "PW,Volume,Osc 2 Tune,Osc 1 Lvl,Osc 2 Lvl,Sub Lvl,Noise Lvl,Res,Drive,Env Amt,Tune,Filter FM,Delay Time,Delay Fdbk,Age,Delay L:R"
+#define MOD_DEST_OPTS "LFO Amt,Cutoff,Vibrato,LFO>Filt,LFO Rate,PW,Volume,Res,Drive,Env Amt,Osc 2 Tune,Noise Lvl,Filter FM"
 #define MOONO_PARAMS(X) \
     /* main page */ \
     X(CUTOFF,     "cutoff",     "Cutoff",     0.805f, NULL) \
@@ -33,14 +33,14 @@
     /* Shift + SUB: Square is the flip-flop (a Moog's divider); Sine and Tri are rounder weight */ \
     X(SUB_WAVE,   "sub_wave",   "Sub Wave",   1.0f,  "Sq -1,Sine -1,Tri -1,Sq -2,Sine -2,Tri -2") \
     X(NOISE_LVL,  "noise_lvl",  "Noise",      0.00f, NULL) \
-    /* Shift + NOIS: white, or pink (-3 dB an octave, the Minimoog's other colour) */ \
+    /* MENU > Settings: white, or pink (-3 dB an octave, the Minimoog's other colour) */ \
     X(NOISE_PINK, "noise_pink", "Noise Color", 0.0f, "White,Pink") \
-    /* Shift + 2WAV: Osc 2 restarts with every cycle of Osc 1; 2TUN then sweeps its harmonics */ \
+    /* Shift + 1PW: Osc 2 restarts with every cycle of Osc 1; 2TUN then sweeps its harmonics */ \
     X(OSC_SYNC,   "osc_sync",   "Osc Sync",   0.0f,  "Off,On") \
-    /* Shift + 2VOL: Osc 2 leaves the keyboard and the mix, and runs at 0.5..8 Hz (2TUN) sweeping
-     * the filter by 2VOL: the Minimoog's third oscillator in Lo */ \
+    /* Shift + 2PW: Osc 2 leaves the keyboard and the mix, and runs at 0.5..8 Hz (2TUN) sweeping
+     * the filter by 2LVL: the Minimoog's third oscillator in Lo */ \
     X(OSC2_LO,    "osc2_lo",    "Osc2 Lo",    0.0f,  "Off,On") \
-    X(PW,         "pw",         "PW",         0.50f, NULL)   /* Osc 1's; Osc 2's pulse is fixed */ \
+    X(PW,         "pw",         "PW",         0.50f, NULL)   /* Osc 1's (Osc 2's: PW2) */ \
     /* envelopes */ \
     X(F_ATTACK,   "f_attack",   "F Attack",   0.00f, NULL) \
     X(F_DECAY,    "f_decay",    "F Decay",    0.283f, NULL) \
@@ -58,8 +58,8 @@
     X(ENV_RESET,  "env_reset",  "Amp Reset",  0.0f,  "Off,On") /* (the amp contour; was both before state 3) */ \
     X(F_RESET,    "f_reset",    "Filt Reset", 0.0f,  "Off,On") \
     X(AGE,        "age",        "Age",        0.0f, NULL) \
-    X(BASS_COMP,  "bass_comp",  "Bass Comp",  0.30f, NULL) \
-    X(LEVEL,      "level",      "Level",      0.82f, NULL)   /* (Init as loud as tuned, its Osc 2 at 0.8) */ \
+    X(BASS_COMP,  "bass_comp",  "Bass Comp",  1.0f, NULL)   /* 10 (user 2026-12-19, blind A/B/C: "almost always chose bass comp full"; was 3): a Grandmother keeps its bass as RES rises (0 .. -2 dB at mid RES; ours -3, was -6.5) */ \
+    X(LEVEL,      "level",      "Volume",     0.65f, NULL)   /* 6.5 (user 2026-12-14; was 8.2): headroom, so two Moonos rarely meet the limiter */ \
     /* modulation: one LFO (free-running, like a Minimoog's Osc 3 as a mod source) and pressure */ \
     X(LFO_RATE,   "lfo_rate",   "LFO Rate",   0.40909f, NULL) \
     X(LFO_WAVE,   "lfo_wave",   "LFO Wave",   0.0f,  "Tri,Saw,Square,S&H") \
@@ -89,7 +89,7 @@
     X(LFO_POL,    "lfo_pol",    "LFO Polarity", 0.0f, "Bipolar,Unipolar") \
     /* Shift + fATK: the filter contour turned upside down: it closes the filter from Cutoff */ \
     X(F_INVERT,   "f_invert",   "Filt Env Invert", 0.0f, "Off,On") \
-    /* Shift + 1WAV: both oscillators' pitch, 0..1 = -24..+24 semitones (0.5 = as played); VEL> on
+    /* TUNE (OSC): both oscillators' pitch, 0..1 = -24..+24 semitones (0.5 = as played); VEL> on
      * it gives velocity-to-pitch (DFAM-style) */ \
     X(PITCH,      "pitch",      "Pitch",      0.50f, NULL) \
     /* the delay (moono_delay.c), after the VCA: Mix 0 = none, so older sounds are as they were */ \
@@ -116,7 +116,24 @@
     X(MOD_SRC,    "mod_src",    "MOD Source", 0.0f,  "Wheel,Pressure,Both") \
     /* (2026-12-13) filter FM: Osc 2's wave moves the cutoff at audio rate, up to +-4 octaves at full \
      * (amount squared); heard or not, as its level says. 0: none, as every older sound */ \
-    X(OSC2_FFM,   "osc2_ffm",   "Osc2>Filter", 0.0f, NULL)
+    X(OSC2_FFM,   "osc2_ffm",   "Osc2>Filter", 0.0f, NULL) \
+    /* (2026-12-14) filter FM's source: Osc 2's wave, noise, or both; and the noise's colour \
+     * (a one-pole low-pass, 20 Hz .. 20 kHz: dark a slow wobble, bright fizz) */ \
+    X(FFM_SRC,    "ffm_src",    "FM Source",   0.0f, "Osc 2,Noise,Both") \
+    X(FFM_NCOL,   "ffm_ncol",   "Noise Colour", 0.5f, NULL) \
+    /* (2026-12-15) the FX page's: glue and a transformer's iron, after the VCA, before the delay \
+     * (moono_delay.c mglue_*), each knowing the sound it's on (punch, how much low end). 0: none, \
+     * as every older sound */ \
+    X(COMP,       "comp",       "Comp",        0.0f, NULL) \
+    X(COLR,       "colr",       "Colour",      0.0f, NULL) \
+    X(PRIO,       "prio",       "Priority",    0.0f, "Last,Low,High") /* Mono: which held note sounds */ \
+    X(A_LOOP,     "a_loop",     "Amp Loop",    0.0f, "Off,On")        /* while held: attack, decay to sustain, again */ \
+    X(F_LOOP,     "f_loop",     "Filt Loop",   0.0f, "Off,On") \
+    X(COMP_REL,   "comp_rel",   "Comp Release", 0.0f, NULL)       /* 0 AUTO, then 40 ms .. 1.2 s */ \
+    X(PW2,        "pw2",        "PW 2",        0.5f, NULL)       /* Osc 2's pulse width (2026-12-18); 0.5: what it was fixed at */ \
+    X(DLY_TYPE,   "dly_type",   "Delay Type",  0.0f, "Clean,Dub")   /* (2026-12-19) Clean: as it was */ \
+    X(SPR_MIX,    "spr_mix",    "Spring",      0.0f, NULL)       /* (2026-12-19) how much goes into the shared spring tanks (moono_spring.h) */ \
+    X(SPR_TYPE,   "spr_type",   "Spring Size", 0.0f, "BIG,SML")  /* ... and which */
 
 enum {
 #define X(id, key, name, def, opts) MP_##id,

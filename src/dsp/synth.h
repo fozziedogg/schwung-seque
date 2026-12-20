@@ -15,6 +15,8 @@
 
 #include <stdint.h>
 #include "plugin_api_v1.h"
+#include "buscomp.h"
+#include "moono/moono_spring.h"
 
 #define SYN_VOICES 2               /* measured on the Move (Cortex-A72): 2.9 % of a block each at Normal, 5.2 % at High;
                                     * 4 would fit (~21 % at High), kept at 2 to be safe (user 2026-12-12) */
@@ -27,7 +29,7 @@
 /* A control's values by step (NaN = none: the knob's own), in engine units (a macro knob's: panel).
  * applied: what this lock last gave the plugin, NaN = nothing (the sound as set plays) */
 typedef struct { int16_t param; float base, applied; float v[SYN_POINTS]; } syn_lock_t;   /* v: per point (step * SYN_SUB + sub), NaN = none */
-typedef struct { int16_t lane; void *inst; syn_lock_t lock[SYN_LOCKS]; } syn_voice_t;
+typedef struct { int16_t lane; void *inst; syn_lock_t lock[SYN_LOCKS]; float sg[MSPR_TANKS]; } syn_voice_t;   /* sg: its levels into the springs, gliding */
 #define SYN_SET 0xFF              /* an event that sets lock d1's control to fv */
 typedef struct { int16_t at, voice; uint8_t st, d1, d2; float fv; } syn_event_t;
 
@@ -38,12 +40,18 @@ typedef struct {
     int nev;
     uint32_t dropped;             /* events with no voice or no room */
     uint32_t ons[16];             /* note-ons delivered, a lane (tests, diagnostics) */
+    buscomp_t bus;                /* the Moonos' bus: a lookahead limiter (buscomp.h) */
+    msprings_t spr;               /* the spring reverb both synths send into (user 2026-12-19), before the limiter */
+    int tail;                     /* samples the bus still has to give after the last voice went */
 } synth_t;
 
 plugin_api_v2_t *moono_plugin_init_v2(const host_api_v1_t *host);
 /* moono_host.c: a track's engine, and a control key's engine parameter (-1: not per step) */
 void *moono_host_engine_v(void *inst);
 int moono_host_multi(void *inst);                 /* Voice Duo / Para */
+int moono_host_dfam(void *inst);                  /* on the DFAM engine */
+void moono_host_mute(void *inst, int on);         /* its track muted (a DFAM plays itself) */
+float moono_host_spring(void *inst, int *type);   /* how much it sends into the springs, and which (MSPR_BIG / MSPR_SML) */
 int moono_host_param(const char *key);            /* (MP_COUNT + i: macro i's knob) */
 void moono_host_lock(void *inst, int param, float v, int snap);   /* NaN: back to the sound as set */
 int moono_host_cc(int cc, int v, char *buf, int n);

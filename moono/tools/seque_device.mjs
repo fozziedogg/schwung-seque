@@ -22,7 +22,8 @@ const nmacros = Number(/#define NMACROS (\d+)/.exec(src)[1]);
 /* seque shows 4 letters and 14 characters, in capitals: where Moono's own would clash or run over */
 const SHORT = { lfo_sync: "LSYN", osc_sync: "OSYN", lfo_dest: "LTO", mod_dest: "MTO" };
 const NAME = { a_dshape: "AMP DEC SHAPE", f_dshape: "FILT DEC SHAPE", press_filt: "PRESS > FILT",
-               lfo_filt: "LFO > FILT", contour: "FILT ENV AMT", osc2_lo: "OSC 2 LO" };
+               lfo_filt: "LFO > FILT", contour: "FILT ENV AMT", osc2_lo: "OSC 2 LO",
+               ffm_src: "FILTER FM SRC", ffm_ncol: "FM NOISE COL" };
 
 export function device() {
     const params = ccs.map(([cc, key]) => {
@@ -34,7 +35,10 @@ export function device() {
     for (let i = 0; i < nmacros; i++) params.push([`MAC${i + 1}`, `MACRO ${i + 1}`, macro1 + i]);
     params.push(["WHL", "MOD WHEEL", 1]);   /* MOD>'s source: seque's LFO or a CC motion can be the wheel */
     const play = PAGES.find((p) => p.id === "play").keys;
-    const knobs = play.map((k) => params[ccs.findIndex(([, key]) => key === k)][0]);
+    const knobs = play.map((k) => {                                   /* (BRIT, LEN: the macro CCs) */
+        const m = /^macro(\d)$/.exec(k);
+        return m ? `MAC${m[1]}` : params[ccs.findIndex(([, key]) => key === k)][0];
+    });
     return { id: "moono", on: "move", name: "MOONO", params, knobs };   /* it lives in a Move track's slot (seque: MOVE tracks) */
 }
 

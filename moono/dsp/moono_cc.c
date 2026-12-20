@@ -13,6 +13,7 @@ const moono_cc_t MOONO_CCS[] = {
     {  21, "osc1_wave", MP_OSC1_WAVE, MOONO_CC_WAVE },
     {  22, "osc1_lvl", MP_OSC1_LVL, MOONO_CC_DIAL },
     {  23, "pw", MP_PW, MOONO_CC_DIAL },
+    {   8, "pw2", MP_PW2, MOONO_CC_DIAL },
     {  24, "osc2_wave", MP_OSC2_WAVE, MOONO_CC_WAVE },
     {  25, "osc2_lvl", MP_OSC2_LVL, MOONO_CC_DIAL },
     {  26, "noise_lvl", MP_NOISE_LVL, MOONO_CC_DIAL },
@@ -38,8 +39,15 @@ const moono_cc_t MOONO_CCS[] = {
     { 104, "age", MP_AGE, MOONO_CC_DIAL },
     { 105, "level", MP_LEVEL, MOONO_CC_DIAL },
     { 106, "quality", MP_OVERSAMPLE, MOONO_CC_QUALITY },
-    {  54, "filter", MP_FILTER, MOONO_CC_FILTER },
-    {  55, "osc2_ffm", MP_OSC2_FFM, MOONO_CC_DIAL },        /* Clean (Pair) / Grit (Stages) */
+    {  54, "filter", MP_FILTER, MOONO_CC_FILTER },          /* Clean (Pair) / Grit (Stages) */
+    {  55, "osc2_ffm", MP_OSC2_FFM, MOONO_CC_DIAL },
+    {  56, "ffm_src", MP_FFM_SRC, MOONO_CC_ENUM },
+    {  57, "ffm_ncol", MP_FFM_NCOL, MOONO_CC_DIAL },
+    {  58, "comp", MP_COMP, MOONO_CC_DIAL },                /* the FX page's glue (59 was COLR, gone 2026-12-19) */
+    {  60, "prio", MP_PRIO, MOONO_CC_ENUM },                /* Note Priority: Last / Low / High */
+    {  61, "a_loop", MP_A_LOOP, MOONO_CC_ENUM },
+    {  62, "f_loop", MP_F_LOOP, MOONO_CC_ENUM },
+    {  63, "comp_rel", MP_COMP_REL, MOONO_CC_DIAL },
     { 107, "keytrack", MP_KEYTRACK, MOONO_CC_DIAL },
     { 108, "bass_comp", MP_BASS_COMP, MOONO_CC_DIAL },
     { 109, "legato", MP_LEGATO, MOONO_CC_ENUM },
@@ -63,6 +71,9 @@ const moono_cc_t MOONO_CCS[] = {
     {  94, "dly_sync", MP_DLY_SYNC, MOONO_CC_ENUM },
     {  95, "dly_ping", MP_DLY_PING, MOONO_CC_ENUM },
     {   3, "dly_mode", MP_DLY_MODE, MOONO_CC_ENUM },
+    {  35, "dly_type", MP_DLY_TYPE, MOONO_CC_ENUM },        /* Clean / Dub */
+    {  36, "spr_mix", MP_SPR_MIX, MOONO_CC_DIAL },
+    {  37, "spr_type", MP_SPR_TYPE, MOONO_CC_ENUM },        /* BIG / SML */
     {  96, "osc_reset", MP_OSC_RESET, MOONO_CC_ENUM },
     {  97, "voice",     MP_VOICE,     MOONO_CC_ENUM },
     /* LFO> / MOD> (49-53: free, and clear of what Move reserves: 64-78 are its knobs and pedals) */

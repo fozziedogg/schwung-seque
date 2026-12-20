@@ -73,7 +73,8 @@ const POLY = ["pvel", "plen", "ptune", "prate", "pdiv", "pdiv", "pdiv", "pdiv"];
 /* Drum: the selected drum's VELO LEN PROB, the kit's RATE, its Euclid HITS
  * STPS ROT and accents; a held step: as Notes, no TUNE (a kit can't be retuned). */
 /* Session view: no knobs of its own for now. */
-/* Session view (user 2026-12-04): EVOL+ / SHIZ+ / HUM+ on top of each track's own, STUTTER's rate (its pad under it); 5-8 free. */
+/* Session view (user 2026-12-04): EVOL+ / SHIZ+ / HUM+ on top of each track's own, STUTTER's rate (its pad under it);
+ * 5-8 free (the Moonos' compressor was here for a day, 2026-12-15: each Moono's own now, its FX page). */
 const SESSION = ["gevo", "gshz", "ghum", "gstu", null, null, null, null];
 const SESSION_SHIFT = ["gevo", "gshz", "ghum", "gsts", null, null, null, null];
 const DRUM = ["dvel", "dlen", "dprob", "speed", "dhits", "dsteps", "dacnt", null];
@@ -294,7 +295,7 @@ export function describeKnob(i, ctx) {
     case "lrate": {                                       /* synced (bars) or free (seconds); Shift: which */
         const l = ctx.lfo;
         const n = l ? (l.sync ? LFO_SYNC_RATES.length : LFO_FREE_RATES.length) - 1 : 1, x = l ? (l.sync ? l.srate : l.frate) : 0;
-        return { scope: l && l.sync ? "LFO, SYNCED" : "LFO, FREE", name: "LFO RATE", value: l ? lfoRateLabel(l) : "", bar: { kind: "uni", frac: x / n } };
+        return { scope: l && l.sync ? "LFO, BARS" : "LFO, TIME", name: "LFO RATE", value: l ? lfoRateLabel(l) : "", bar: { kind: "uni", frac: x / n } };
     }
     case "trole": return { scope: "DRUM TRACK, PERFORM", name: "ROLE", value: ROLES[ctx.trole || 0], sub: ctx.roleOn === 0 ? "OFF: NO GROOVE / HUM" : "HOW GROOVE / HUM PLAY IT", bar: { kind: "uni", frac: (ctx.trole || 0) / (ROLES.length - 1) } };
     case "gevo": { const v = ctx.gEvol || 0; return { scope: "SONG", name: "EVOL+", value: v ? "+" + v + "%" : "OFF", sub: "ON TOP OF EACH TRACK'S", short: "EVL+", bar: { kind: "uni", frac: v / 100 } }; }
@@ -308,7 +309,7 @@ export function describeKnob(i, ctx) {
         const a = ctx.mutAmt || 0;
         return { scope, name: "EVOLVE", value: a ? a + "%" : "OFF", sub: a ? ["", "GENTLE", "DEVELOP", "WANDER", "WILD"][a <= 25 ? 1 : a <= 50 ? 2 : a <= 75 ? 3 : 4] : "", bar: { kind: "uni", frac: a / 100 } };
     }
-    case "sfocus": { const f = ctx.spiceEnd || 0; return { scope: "SHIZ", name: "WHERE", value: f ? (f >= 100 ? "THE END" : f + "% TO END") : "ANYWHERE", short: f ? f + "%" : "ALL", sub: "SHIFT: STEERS TO THE LOOP'S END", bar: { kind: "uni", frac: f / 100 } }; }
+    case "sfocus": { const f = ctx.spiceEnd || 0; return { scope: "SHIZ", name: "WHERE", value: f ? (f >= 100 ? "THE END" : f + "% TO END") : "ANYWHERE", short: f ? f + "%" : "ALL", sub: "STEERS TO THE LOOP'S END", bar: { kind: "uni", frac: f / 100 } }; }
     case "spice": return { scope: ctx.spiceOk ? "PERFORM" : SPICE_NOT, name: "SHIZ", value: ctx.spice ? ctx.spice + "%" : "OFF", bar: { kind: "uni", frac: ctx.spice / 100 } };
     case "atune": {                                       /* how far it's moved this touch, and the first chord now */
         if (ctx.arpLatched) {                             /* latched: the pads' arp, moved live */
@@ -372,7 +373,7 @@ export function describeKnob(i, ctx) {
         sub: ctx.fmode ? "EACH NOTE TO THE CHORD" : "THE MELODY MOVES", bar: null };
     case "harm": {                                        /* Performance knob 1: FOLLOW's interval */
         const h = ctx.harm || 0, v = h ? (h > 0 ? "+" : "") + h : "0";
-        const sub = ctx.chordSrc < 0 ? "NO CHORD SOURCE" : !ctx.canFollow ? (ctx.sel === ctx.chordSrc ? "THE CHORD SOURCE" : "DRUMS DON'T FOLLOW") : ctx.follow ? "FOLLOWS T" + (ctx.chordSrc + 1) : "FOLLOW OFF (PAD 1)";
+        const sub = ctx.chordSrc < 0 ? "NO FOLLOW TRACK" : !ctx.canFollow ? (ctx.sel === ctx.chordSrc ? "THE FOLLOW TRACK" : "DRUMS DON'T FOLLOW") : ctx.follow ? "FOLLOWS T" + (ctx.chordSrc + 1) : "FOLLOW OFF (PAD 1)";
         return { scope: "T" + ((ctx.sel || 0) + 1) + " FOLLOW", name: "HARMONY", value: v + " STEPS", short: v, sub, bar: { kind: "bi", frac: h / 7 } };
     }
     case "pvel": case "plen": case "ptune": case "prate": case "pdiv": {

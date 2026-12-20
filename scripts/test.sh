@@ -38,8 +38,10 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/dsp/include -Isrc/dsp \
     -o build/test_plugin tests/c/test_plugin.c src/dsp/seque.c src/dsp/protocol.c src/dsp/midi_out.c \
     src/dsp/engine.c src/dsp/pads.c src/dsp/arp.c src/dsp/euclid.c src/dsp/poly.c src/dsp/lfo.c \
-    src/dsp/synth.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c -lm
+    src/dsp/synth.c src/dsp/buscomp.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c src/dsp/moono/moono_spring.c src/dsp/moono/dfam.c -lm
 ./build/test_plugin build/ui_cmds.txt
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/dsp/include -Isrc/dsp \
-    -o build/test_synth tests/c/test_synth.c src/dsp/midi_out.c src/dsp/synth.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c -lm
+    -o build/test_synth tests/c/test_synth.c src/dsp/midi_out.c src/dsp/synth.c src/dsp/buscomp.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c src/dsp/moono/moono_spring.c src/dsp/moono/dfam.c -lm
 ./build/test_synth
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -o build/test_buscomp tests/c/test_buscomp.c src/dsp/buscomp.c -lm
+./build/test_buscomp

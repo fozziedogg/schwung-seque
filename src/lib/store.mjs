@@ -120,7 +120,7 @@ export function trackToPlain(t) {
             steps: t.steps.map((n) => n.slice()),
             vel: t.vel.slice(), len: t.len.slice(), nud: t.nud.slice(),
             cond: t.cond.slice(), prob: t.prob.slice(), rat: t.rat.slice(), rvel: t.rvel.slice(), lock: t.lock.slice(),
-            b1: t.b1, b3: t.b3, euc: { op: t.euc.op, v: t.euc.v.map((v) => ({ ...v, notes: v.notes.slice(), mute: v.mute.slice() })) },
+            b1: t.b1, b2: t.b2, euc: { op: t.euc.op, v: t.euc.v.map((v) => ({ ...v, notes: v.notes.slice(), mute: v.mute.slice() })) },
             sets: Object.fromEntries(Object.entries(t.sets || {}).filter(([g]) => g !== "drum").map(([g, st]) => [g, saveSet(st)])),
             drum: saveDrum(t), motion: saveMotion(t), accent: t.accent, hum: t.hum, dtype: t.dtype, trole: t.trole, roleOn: t.roleOn, noPerf: t.noPerf, eucNotes: t.eucNotes.slice(), gen: { ...t.gen, pool: t.gen.pool.slice(), mute: t.gen.mute.slice() }, genBase: t.genBase, poly: { ...t.poly, div: t.poly.div.slice(), route: t.poly.route.slice(), notes: t.poly.notes.map((n) => n.slice()), mute: t.poly.mute.map((x) => x.slice()), svel: (t.poly.svel || [[0, 0, 0, 0], [0, 0, 0, 0]]).map((x) => x.slice()) },
             spice: t.spice, spiceSeed: t.spiceSeed, spiceEnd: t.spiceEnd, evoSeed: t.evoSeed, mutAmt: t.mutAmt, evolv: 1, evolDrift: t.evolDrift, follow: t.follow, harm: t.harm, fmode: t.fmode, frange: t.frange, frangev: 2, fphrase: t.fphrase, driftv: 1, mutSeed: t.mutSeed, modWheel: t.modWheel, arp: { ...t.arp }, latch: t.latch,
@@ -129,7 +129,7 @@ export function trackToPlain(t) {
             lenv: 2,                          /* lengths in 1/32 notes, absolute */
             ratev: 2,                         /* rate indices with 1/64T and 1/32T first */
             cc: t.cc.map((c) => ({ ...c })),
-            muted: t.muted, speed: t.speed, mode: t.mode, output: t.output, midiCh: t.midiCh, dir: t.dir, linkSw: t.linkSw, linkCp: t.linkCp, lfo: { ...t.lfo, fms: LFO_FREE_RATES[t.lfo.frate].ms, sps: LFO_SYNC_RATES[t.lfo.srate].pulses }, device: t.device, mdev: t.mdev, mstate: t.mstate || "", mlocks: saveLocks(t.mlocks),
+            muted: t.muted, speed: t.speed, mode: t.mode, output: t.output, midiCh: t.midiCh, dir: t.dir, linkSw: t.linkSw, linkCp: t.linkCp, lfo: { ...t.lfo, fms: LFO_FREE_RATES[t.lfo.frate].ms, sps: LFO_SYNC_RATES[t.lfo.srate].pulses }, device: t.device, mdev: t.mdev, mstate: t.mstate || "", dfam: t.dfam ? 1 : 0, mlocks: saveLocks(t.mlocks),
             chordSize: t.chordSize, chordInv: t.chordInv, chordSpread: t.chordSpread, chordBass: t.chordBass, strum: t.strum, cperf: { ...t.cperf }, start: t.start, length: t.length, layout: t.layout, octave: t.octave, trans: t.trans, transMomentary: t.transMomentary,
     };
 }
@@ -354,8 +354,8 @@ export function restoreTrackInto(tr, src, t) {
         tr.trole = int(src.trole, 0, ROLES.length - 1, createTrack().trole);
         tr.roleOn = int(src.roleOn, 0, 1, 1);
         tr.noPerf = int(src.noPerf, 0, 1, 0);
-        const b3 = int(src.b3, 2, 5, 3);
-        tr.b3 = b3 === 2 ? 3 : b3;                           /* older saves: button 3 could hold Arp */
+        /* older saves (Arp had button 2, the generators 3: b3): the mode it's in, or the generator last used if not the first */
+        tr.b2 = int(src.b2, 2, 5, tr.mode >= 2 && tr.mode <= 5 ? tr.mode : src.b3 === 4 || src.b3 === 5 ? src.b3 : 2);
         tr.poly = restorePoly(src.poly, rs);
         tr.b1 = int(src.b1, 0, 1, 0);
         const e = src.euc || {};
@@ -398,6 +398,7 @@ export function restoreTrackInto(tr, src, t) {
         tr.device = typeof src.device === "string" && /^[a-z0-9]{1,24}$/.test(src.device) ? src.device : "generic";   /* kept even if not installed now (shown as GENERIC; back when devices.json has it) */
         tr.mdev = int(src.mdev, 0, 1, 0);
         tr.mstate = typeof src.mstate === "string" && src.mstate.length < 16384 ? src.mstate : "";   /* MOONO: its sound */
+        tr.dfam = tr.output === 2 ? int(src.dfam, 0, 1, 0) : 0;   /* DFAM: a MOONO track's engine */
         tr.mlocks = restoreLocks(src.mlocks);              /* MOONO: its per-step values */                  /* older saves: Move's own instrument */
         tr.dir = int(src.dir, 0, DIRECTIONS.length - 1, 0);
         tr.chordSize = int(src.chordSize, 0, 2, 0);

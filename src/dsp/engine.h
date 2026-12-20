@@ -343,6 +343,7 @@ typedef struct {
 
     uint32_t steps_fired;
     uint32_t trig_mask;             /* tracks that started a note since the UI last asked */
+    uint16_t synth_own;             /* DFAM tracks: their own sequencer plays; none of seque's (steps, Euclid, Gen ..) reaches them */
     uint16_t synth_multi;           /* MOONO tracks whose Moono plays two notes (Duo / Para): no mono cut */
     uint32_t gate_overflows;
 

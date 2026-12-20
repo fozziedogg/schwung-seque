@@ -25,7 +25,7 @@ docker run --rm -v "$ROOT:/build" -u "$(id -u):$(id -g)" "$IMAGE" sh -c '
     set -e
     gcc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared \
         -Isrc/dsp/include -Isrc/dsp \
-        -o build/dsp/dsp.so src/dsp/seque.c src/dsp/protocol.c src/dsp/midi_out.c src/dsp/engine.c src/dsp/pads.c src/dsp/arp.c src/dsp/euclid.c src/dsp/poly.c src/dsp/lfo.c src/dsp/synth.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c -lm
+        -o build/dsp/dsp.so src/dsp/seque.c src/dsp/protocol.c src/dsp/midi_out.c src/dsp/engine.c src/dsp/pads.c src/dsp/arp.c src/dsp/euclid.c src/dsp/poly.c src/dsp/lfo.c src/dsp/synth.c src/dsp/buscomp.c src/dsp/web.c src/dsp/moono_host.c src/dsp/moono/moono_dsp.c src/dsp/moono/moono_cc.c src/dsp/moono/moono_delay.c src/dsp/moono/moono_spring.c src/dsp/moono/dfam.c -lm
     file build/dsp/dsp.so
     # Must not need a newer glibc than the Move has (2.35).
     newest=$(objdump -T build/dsp/dsp.so | grep -o "GLIBC_[0-9.]*" | sort -V | tail -1)

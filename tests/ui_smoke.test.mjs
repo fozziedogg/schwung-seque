@@ -67,14 +67,23 @@ const sync = (n = 12) => {
     for (let i = 0; i < n; i++) { ack = lastSeq(); dspStatus = `ver=3,ack=${ack},play=0,pos=-1,bpm=1200`; globalThis.tick(); }
 };
 
-/* Mode button 3 cycles Euclid -> Gen -> POLY: press until `name` (euc / gen / poly) is on for track 10. */
+/* Shift + mode button 2 (Arp -> Euclid -> Gen -> POLY) until `name` (arp / euc / gen / poly) comes on, on the selected track. */
+const goMode = (name) => {
+    for (let k = 0; k < 5; k++) {
+        const at = sent.params.length;
+        cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
+        if (new RegExp("[|;]" + name + " \\d+ 1( |;|$)").test(";" + sent.params.slice(at).map(([, v]) => v).join(";"))) return;
+    }
+    assert.fail("no " + name);
+};
+/* The same, unless it's on already, for track 10: where the last press's commands start. */
 const toMode3 = (name) => {
     let at = sent.params.length;                         /* where the last press's commands start */
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 5; k++) {
         const last = cmds().split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => c.startsWith(name + " 9 ")).pop();
         if (last && last.startsWith(name + " 9 1 ")) return at;
         at = sent.params.length;
-        cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+        cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
     }
     return at;
 };
@@ -245,6 +254,7 @@ test("Shift + Volume = tempo (Move's volume held back while Shift is down)", () 
     const out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /bpm 1030/);
     assert.doesNotMatch(out, /bpm 1060/);
+    wait(850);                                           /* (its screen gone; no tick more: a recording test further on counts them) */
 });
 
 test("Shift+Step 9 Keys & Scales: layout change remaps", () => {
@@ -731,15 +741,15 @@ test("track settings: Output routes the track to USB, Move's instruments or the 
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const at = sent.params.length;
     cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0);      /* track settings */
-    click(); jog(-13); click();                          /* Output (row 1: Move T1-T4, USB 1-16, MOONO): USB 10 -> MOVE T1 */
-    click(); jog(30); click();                           /* then MOONO, the last */
-    click(); jog(1); click();                            /* past the end: stays MOONO */
-    click(); jog(-7); click();                           /* back to USB 10 */
+    click(); jog(-13); click();                          /* Output (row 1: Move T1-T4, USB 1-16, MOONO, DFAM): USB 10 -> MOVE T1 */
+    click(); jog(30); click();                           /* then DFAM, the last (a MOONO track on the DFAM engine) */
+    click(); jog(1); click();                            /* past the end: stays DFAM */
+    click(); jog(-8); click();                           /* back to USB 10 */
     cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0);      /* close */
     sync();
     const out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /rout 9 2/);
-    assert.match(out, /rout 9 4/, "MOONO: the built-in synth");
+    assert.match(out, /rout 9 4/, "DFAM: the built-in synth");
     assert.doesNotMatch(out, /rout 9 [3567]/, "never two at once");
     assert.match(out, /rout 9 1$|rout 9 1;/);
 });
@@ -857,16 +867,16 @@ test("knob rings: knobs 1-4 lit in the track colour, unused 5-8 off in Notes mod
     cc(119, 127); step(2); step(2, false); cc(119, 0); sync();
 });
 
-test("mode buttons: only the active mode lit (track colour); muted = all off; Performance always purple", () => {
+test("mode buttons: only the active mode lit (track colour); muted = all off; Performance only while on it", () => {
     const btn = (cc) => { const m = sent.internal.filter((p) => p[1] === 0xB0 && p[2] === cc).pop(); return m && m[3]; };
     globalThis.onResume(); ticks(30);                    /* track 10 was muted by an earlier test */
     for (const cc of [43, 42, 41]) assert.equal(btn(cc), 0, "muted: off");
-    assert.equal(btn(40), 111, "Performance stays lit (dim purple)");
+    assert.equal(btn(40), 0, "Performance: dark until you're on it");
     cc(88, 127); cc(43, 127); cc(43, 0); cc(88, 0); ticks(30);   /* unmute */
     assert.equal(btn(43), 19, "Notes: track 10 colour");
     assert.equal(btn(42), 0, "Chords off");
-    assert.equal(btn(41), 0, "Arp off");
-    assert.equal(btn(40), 111);
+    assert.equal(btn(41), 0, "FX off");
+    assert.equal(btn(40), 0);
     cc(88, 127); cc(43, 127); cc(43, 0); cc(88, 0); sync();      /* mute again, as before */
 });
 
@@ -1095,37 +1105,37 @@ test("pads light while the sequence plays their note", () => {
     ticks(12);
 });
 
-test("mode buttons: 1 Notes (again: Chords), 2 Arp (again: latch), 3 Euclid (again: Gen); Chords and Gen light dim", () => {
+test("mode buttons: 1 Notes (again: Chords), 2 Arp, Euclid, Gen, GEARS (from Notes: the one last used), 3 nothing on a USB track; Chords and Gen light dim", () => {
     const btn = (cc) => { const m = sent.internal.filter((p) => p[1] === 0xB0 && p[2] === cc).pop(); return m && m[3]; };
+    const on = () => ["arp", "euc", "gen", "poly"].filter((n) => new RegExp("^" + n + " 9 1").test(cmds().split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => c.startsWith(n + " 9 ")).pop() || "")).join();
+    const press = (b) => { cc(49, 127); cc(b, 127); cc(b, 0); cc(49, 0); sync(30); };
     cc(88, 127); cc(43, 127); cc(43, 0); cc(88, 0);      /* make sure track 10 is unmuted */
     globalThis.onResume(); ticks(30);
     if (btn(43) !== 19) { cc(88, 127); cc(43, 127); cc(43, 0); cc(88, 0); ticks(30); }
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); ticks(30);                   /* button 3: Euclid */
-    assert.equal(btn(41), 19, "button 3 lit: the track is in its mode");
-    assert.equal(btn(43), 0);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); ticks(30);                   /* again: Gen, the dim shade */
-    assert.equal(btn(41), trackDim(9));
-    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); ticks(30);                   /* button 1: Notes */
-    assert.equal(btn(43), 19); assert.equal(btn(41), 0);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); ticks(30);                   /* button 3 from Notes: the generator last used (Gen) */
-    assert.equal(btn(41), trackDim(9));
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); ticks(30);                   /* button 2: Arp */
-    assert.equal(btn(42), 19);
-    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); ticks(30);                   /* button 1: Notes; again: Chords (dim) */
-    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); ticks(30);
+    for (const [name, led] of [["arp", 19], ["euc", 19], ["gen", trackDim(9)], ["poly", 19], ["arp", 19], ["euc", 19], ["gen", trackDim(9)]]) {
+        press(42);
+        assert.equal(on(), name);
+        assert.equal(btn(42), led, name + ": button 2 lit"); assert.equal(btn(43), 0); assert.equal(btn(41), 0, "button 3 dark");
+    }
+    press(43);                                           /* button 1: Notes */
+    assert.equal(btn(43), 19); assert.equal(btn(42), 0); assert.equal(on(), "");
+    press(41); cc(41, 127); cc(41, 0); sync();           /* button 3: nothing on a USB track */
+    assert.equal(on(), ""); assert.equal(btn(43), 19); assert.equal(btn(41), 0);
+    press(42);                                           /* button 2 from Notes: the one last used (Gen) */
+    assert.equal(on(), "gen");
+    press(43); press(43);                                /* Notes; again: Chords (dim) */
     assert.equal(btn(43), trackDim(9));
-    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* leave in Notes */
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();   /* button 3 remembers Euclid for the next test */
+    press(43);                                           /* leave in Notes */
 });
 
-test("Euclid: a tap of mode button 3 = voice A / B (big on screen); a Shift tap does nothing; knobs edit the current voice, BOOL shared; steps mute its hits; pads set its chord; TUNE moves it; clearing zeroes hits", () => {
+test("Euclid: a tap of mode button 2 = voice A / B (big on screen); a Shift tap does nothing; knobs edit the current voice, BOOL shared; steps mute its hits; pads set its chord; TUNE moves it; clearing zeroes hits", () => {
     const evs = (out) => out.split(";").map((x) => x.replace(/^\d+\|/, "")).filter((x) => x.startsWith("ev 9 "));
     /* ev 9 <v> hits steps rot vel len pps mute notes... */
     const lastEv = (k) => evs(cmds()).filter((x) => x.startsWith("ev 9 " + k + " ")).pop().split(" ").slice(3).map(Number);
     const notesOf = (k) => lastEv(k).slice(10);       /* after hits steps rot vel len pps + 4 mute pieces */
     sync(80);
     let at = sent.params.length;
-    at = toMode3("euc");                                 /* Euclid (button 3 cycles Euclid > Gen > POLY) */
+    at = toMode3("euc");                                 /* Euclid (button 2) */
     let out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /euc 9 1 0/, "Euclid on, OR");
     assert.equal(evs(out).length, 2, "both voices sent");
@@ -1137,7 +1147,7 @@ test("Euclid: a tap of mode button 3 = voice A / B (big on screen); a Shift tap 
     wait(500); cc(49, 127); cc(49, 0); wait(50); ticks(5);   /* a Shift tap: no voice change any more */
     assert.ok(!sent.printed.includes("VOICE B"), sent.printed.join("|"));
     wait(500);
-    cc(41, 127); cc(41, 0);                        /* Euclid's button tapped: voice B */
+    cc(42, 127); cc(42, 0);                        /* Euclid's button tapped: voice B */
     wait(50); ticks(5);
     assert.ok(sent.printed.includes("VOICE B"), sent.printed.join("|"));
     midi(0x90, 4, 127); cc(75, 6); midi(0x80, 4, 0);     /* B: hits 0 -> 3 */
@@ -1161,9 +1171,9 @@ test("Euclid: a tap of mode button 3 = voice A / B (big on screen); a Shift tap 
     pad(5); pad(5, false); sync();                       /* a new pad after TUNE: exactly that note plays */
     assert.deepEqual(notesOf(1), [Number(/pmap 0 ((\d+ ){5})(\d+)/.exec(cmds().split(";").filter((c) => /pmap 0 /.test(c)).pop())[3])]);
     wait(800); ticks(5);
-    cc(41, 127); cc(41, 0); ticks(5);             /* and back to A */
+    cc(42, 127); cc(42, 0); ticks(5);             /* and back to A */
     assert.equal(lastEv(0)[0], 5);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* clearing: both voices' hits to zero */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* clearing: both voices' hits to zero */
     assert.equal(lastEv(0)[0], 0); assert.equal(lastEv(1)[0], 0);
     cc(77, 120); sync();                                 /* BOOL back to OR */
     wait(800);
@@ -1172,15 +1182,15 @@ test("Euclid: a tap of mode button 3 = voice A / B (big on screen); a Shift tap 
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /euc 9 0 /);
 });
 
-test("Gen: a live line (gen command); DENS / VARY change it, VARY back returns it; pads set the lowest note or a pool; steps mute; clear = silent", () => {
+test("Gen: a live line (gen command); DENS / VARY change it, VARY back returns it; pads set the lowest note or a pool; steps mute; Delete + mode = a new line", () => {
     sync(80);
     const gens = () => cmds().split(";").map((x) => x.replace(/^\d+\|/, "")).filter((x) => x.startsWith("gen 9 "));
     /* gen 9 on vel len pps steps m0 m1 m2 m3; the line comes in gl pieces */
     const last = () => gens().pop().split(" ").slice(2).map(Number);
     const line = () => genLineNow();
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Euclid (button 3) */
+    goMode("euc"); sync();                      /* Euclid */
     toMode3("euc");
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* again: Gen */
+    goMode("gen"); sync();                      /* again: Gen */
     assert.equal(last()[0], 1, "Gen on");
     assert.equal(line().length, 16);
     midi(0x90, 4, 127); cc(75, 6); midi(0x80, 4, 0); sync();   /* DENS 50 -> 80% */
@@ -1206,10 +1216,11 @@ test("Gen: a live line (gen command); DENS / VARY change it, VARY back returns i
     step(i); step(i, false); sync();
     assert.equal(last()[5 + (i >> 4)], 1 << (i & 15));
     step(i); step(i, false); sync();
-    /* clear: silent (density 0) */
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
-    assert.ok(line().every((n) => n < 0), "nothing plays");
-    midi(0x90, 4, 127); cc(75, 10); midi(0x80, 4, 0); sync();  /* density back up */
+    /* Delete + a mode button: a new line (a new VARY), still playing (user 2026-12-14) */
+    const was = line().join(" ");
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
+    assert.ok(line().some((n) => n >= 0), "still plays");
+    assert.notEqual(line().join(" "), was, "a new line");
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* back to Notes: Gen off */
     assert.equal(last()[0], 0);
 });
@@ -1217,7 +1228,7 @@ test("Gen: a live line (gen command); DENS / VARY change it, VARY back returns i
 test("Arp: button 2; knobs 5-8 pattern, speed, octaves, distance; button 2 again = latch", () => {
     for (let i = 0; i < 16; i++) { cc(119, 127); step(i); step(i, false); cc(119, 0); }
     let at = sent.params.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* button 2: Arp */
+    goMode("arp"); sync();                      /* button 2: Arp */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /arp 9 1 0 6 1 0 4 50/, "Arp on: Up, 1/16, 1 octave, no distance, 4 repeats, 50% gate");
     at = sent.params.length;
     cc(75, 8);                                           /* knob 5: pattern Up -> Up-Down (4 detents each) */
@@ -1228,9 +1239,9 @@ test("Arp: button 2; knobs 5-8 pattern, speed, octaves, distance; button 2 again
     const out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /arp 9 1 2 8 2 2 4 50/);
     at = sent.params.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* button 2 again: latch */
+    cc(42, 127); cc(42, 0); sync();                      /* button 2 again: latch */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /latch 9 1/);
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* and off */
+    cc(42, 127); cc(42, 0); sync();                      /* and off */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /latch 9 0/);
     /* held step: knobs 7-8 are this step's pattern and octaves */
     step(2); step(2, false);
@@ -1248,7 +1259,7 @@ test("Arp: button 2; knobs 5-8 pattern, speed, octaves, distance; button 2 again
 test("Arp: a new step is as long as one pass through its notes, and keeps fitting until you set it", () => {
     for (let i = 0; i < 16; i++) { cc(119, 127); step(i); step(i, false); cc(119, 0); }
     let at = sent.params.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* button 2: Arp */
+    goMode("arp"); sync();                      /* button 2: Arp */
     const lenOf = (i) => Number([...cmds().matchAll(new RegExp("stp 9 " + i + " \\d+ (\\d+) ", "g"))].pop()[1]);
     pad(0); pad(2); pad(4); pad(0, false); pad(2, false); pad(4, false);   /* a 3-note chord */
     step(3); step(3, false); sync();                     /* plant it: Up at 1/16 = 3 x 1/16 = 6/32 */
@@ -1269,8 +1280,8 @@ test("Arp: steps on their auto length follow SPD / pattern changes; hand-set one
     for (let i = 0; i < 16; i++) { cc(119, 127); step(i); step(i, false); cc(119, 0); }
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const shiftStep = (i) => { cc(49, 127); step(i); step(i, false); cc(49, 0); };
-    { const at0 = sent.params.length;                    /* Arp on (Shift + button 3) */
-      cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync(); }                  /* button 2: Arp */
+    { const at0 = sent.params.length;                    /* Arp on */
+      goMode("arp"); sync(); }                  /* button 2: Arp */
     const lenOf = (i) => Number([...cmds().matchAll(new RegExp("stp 9 " + i + " \\d+ (\\d+) ", "g"))].pop()[1]);
     pad(0); pad(2); pad(4); pad(0, false); pad(2, false); pad(4, false);
     step(3); step(3, false); step(6); step(6, false); sync();
@@ -1293,8 +1304,8 @@ test("Arp: hold an empty step, press three pads: the step fits three notes", () 
     for (let i = 0; i < 16; i++) { cc(119, 127); step(i); step(i, false); cc(119, 0); }
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const shiftStep = (i) => { cc(49, 127); step(i); step(i, false); cc(49, 0); };
-    { const at0 = sent.params.length;                    /* Arp on (Shift + button 3) */
-      cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync(); }                  /* button 2: Arp */
+    { const at0 = sent.params.length;                    /* Arp on */
+      goMode("arp"); sync(); }                  /* button 2: Arp */
     const sends = (i) => [...cmds().matchAll(new RegExp("stp 9 " + i + " \\d+ (\\d+) [^;]*", "g"))].map((m) => m[0]);
     step(0); pad(0); pad(2); pad(4); pad(0, false); pad(2, false); pad(4, false); step(0, false);
     sync();
@@ -1582,7 +1593,7 @@ test("Capture: asks the DSP; captured notes become steps (one undo); a stopped c
     assert.ok(sent.printed.includes("NOTHING TO CAPTURE"));
 });
 
-test("Delete held alone clears the selected track (one undo); used as a modifier it doesn't", () => {
+test("Delete + mode button 1 clears the selected track (one undo); held alone or used on a pad it doesn't", () => {
     step(3); step(3, false); step(9); step(9, false); sync();
     let at = sent.params.length;
     cc(119, 127); pad(2); pad(2, false); cc(119, 0); sync();   /* Delete + a pad (not recording): not a tap */
@@ -1590,7 +1601,9 @@ test("Delete held alone clears the selected track (one undo); used as a modifier
     at = sent.params.length;
     cc(119, 127); cc(119, 0); sync();                    /* a quick tap: nothing */
     assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /stp 9 3 /, "a tap doesn't clear");
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();   /* held: the track is cleared */
+    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();   /* held alone (resetting a knob, say): nothing (user 2026-12-14) */
+    assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /stp 9 3 /, "a hold doesn't clear");
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* + mode button 1: the track is cleared */
     let out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /stp 9 3 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+(;|$)/);
     assert.match(out, /stp 9 9 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+(;|$)/);
@@ -1600,7 +1613,7 @@ test("Delete held alone clears the selected track (one undo); used as a modifier
     out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.match(out, /stp 9 3 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+ \d/);
     assert.match(out, /stp 9 9 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+ \d/);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
 });
 
 test("separate sequences: your notes survive Arp / Euclid / Gen and back; each keeps its own; undo across a switch", () => {
@@ -1613,7 +1626,7 @@ test("separate sequences: your notes survive Arp / Euclid / Gen and back; each k
     const mine2 = stepNotes(cmds(), 1), mine6 = stepNotes(cmds(), 5);
     assert.ok(mine2 && mine6, "my two steps have notes");
     let at = sent.params.length;
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Euclid: its own sequence */
+    goMode("gen"); sync();                      /* Euclid: its own sequence */
     let out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.equal(stepNotes(out, 5), "", "my step 6 isn't playing in Euclid");
     midi(0x90, 4, 127); cc(75, 2); midi(0x80, 4, 0); sync();   /* change its hits */
@@ -1624,7 +1637,7 @@ test("separate sequences: your notes survive Arp / Euclid / Gen and back; each k
     assert.equal(stepNotes(out, 1), mine2);
     assert.equal(stepNotes(out, 5), mine6);
     at = sent.params.length;
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Euclid again: as I left it */
+    goMode("gen"); sync();                      /* Euclid again: as I left it */
     out = sent.params.slice(at).map(([, v]) => v).join(";");
     const filled = (o) => { const last = {}; for (const c of cmdsOf(o)) if (c.startsWith("stp 9 ")) last[c.split(" ")[2]] = c.split(" ").length > 12; return Object.keys(last).filter((k) => last[k]).map(Number).sort((x, y) => x - y).join(); };
     assert.equal(filled(out), filled(eucOut));
@@ -1635,7 +1648,7 @@ test("separate sequences: your notes survive Arp / Euclid / Gen and back; each k
     assert.equal(stepNotes(out, 1) === null || stepNotes(out, 1) === mine2, true, "my notes untouched by that undo");
     /* Arp has its own sequence too */
     at = sent.params.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* Arp */
+    goMode("arp"); sync();                      /* Arp */
     out = sent.params.slice(at).map(([, v]) => v).join(";");
     assert.equal(stepNotes(out, 1), "", "my notes aren't in Arp");
     pad(0); pad(2); pad(4); pad(0, false); pad(2, false); pad(4, false); step(8); step(8, false); sync();   /* an Arp chord on step 9 */
@@ -1647,7 +1660,7 @@ test("separate sequences: your notes survive Arp / Euclid / Gen and back; each k
     assert.equal(stepNotes(out, 8), "");
     assert.equal(stepNotes(out, 1), mine2);
     at = sent.params.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* Arp again: its chord is back */
+    goMode("arp"); sync();                      /* Arp again: its chord is back */
     assert.equal(stepNotes(sent.params.slice(at).map(([, v]) => v).join(";"), 8), arp9);
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear Arp's */
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
@@ -1665,6 +1678,16 @@ test("hold a step + press a later empty step: its length reaches there (Move); t
     assert.doesNotMatch(out, /stp 9 6 /, "step 7 untouched");
     cc(56, 127); cc(56, 0); sync();                      /* undo: the length back */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /stp 9 2 \d+ [12] /);
+});
+
+test("a filled step + a later empty one pressed at once after it: its length too, no waiting (user 2026-12-18)", () => {
+    const at = sent.params.length;
+    step(2); step(6); step(6, false); step(2, false); sync();
+    const out = sent.params.slice(at).map(([, v]) => v).join(";");
+    assert.match(out, /stp 9 2 \d+ 10 /, "length 5 x 1/16 = 10/32");
+    assert.doesNotMatch(out, /stp 9 2 \d+ \d+ -?\d+ \d+ \d+ \d+ -?\d+ \d+ \d+(;|$)/, "not toggled off");
+    assert.doesNotMatch(out, /stp 9 6 /, "step 7 untouched");
+    cc(56, 127); cc(56, 0); sync();
 });
 
 test("Loop mode + Copy: copy a page, paste it to another (the loop grows to take it); one undo each", () => {
@@ -1685,12 +1708,12 @@ test("Loop mode + Copy: copy a page, paste it to another (the loop grows to take
 
 test("Delete on Arp / Gen resets their knobs; Gen: several pads set RNGE to span them", () => {
     sync(40);
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();                      /* Arp */
+    goMode("arp"); sync();                      /* Arp */
     cc(75, 8); cc(77, 4); sync();                        /* pattern, octaves changed */
     assert.match(cmds().split(";").filter((c) => /arp 9 1 /.test(c)).pop(), /arp 9 1 2 6 2 /);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* Delete: knobs back */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* Delete: knobs back */
     assert.match(cmds().split(";").filter((c) => /arp 9 1 /.test(c)).pop(), /arp 9 1 0 6 1 0 4 50/);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* button 3 */
+    goMode("gen"); sync();                      /* button 2 */
     toMode3("gen");
     midi(0x90, 4, 127); cc(75, 10); midi(0x80, 4, 0); sync();   /* density up */
     pad(0); pad(2); pad(4); pad(7); pad(0, false); pad(2, false); pad(4, false); pad(7, false); sync();
@@ -1698,9 +1721,9 @@ test("Delete on Arp / Gen resets their knobs; Gen: several pads set RNGE to span
     const g = genLineNow().filter((n) => n >= 0);
     const held = new Set([0, 2, 4, 7].map((i) => Number(cmds().split(";").filter((c) => /pmap 0 /.test(c)).pop().split(" ")[2 + i])));
     assert.ok(g.every((n) => held.has(n)), "only the held notes, no higher octaves: " + g + " / " + [...held]);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* Delete: knobs back, silent */
-    const after = genLineNow();
-    assert.ok(after.every((n) => n < 0));
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* Delete + mode: a new line, the pool kept */
+    const after = genLineNow().filter((n) => n >= 0);
+    assert.ok(after.length && after.every((n) => held.has(n)), "a new line over the same notes: " + after);
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
 });
 
@@ -1708,7 +1731,7 @@ test("Capture in Euclid: its hits over the loop become the Notes sequence (repla
     sync(40);
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear Notes */
     pad(5); pad(5, false); step(9); step(9, false); sync();     /* a note on step 10 that Capture will replace */
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* button 3 */
+    goMode("gen"); sync();                      /* button 2 */
     toMode3("euc");
     midi(0x90, 4, 127); cc(75, 8); midi(0x80, 4, 0); sync();   /* voice A: 4 hits */
     pad(7); pad(7, false); sync();                       /* voice A plays pad 8's note (not its default C2) */
@@ -1721,7 +1744,7 @@ test("Capture in Euclid: its hits over the loop become the Notes sequence (repla
     assert.doesNotMatch(out, /loop 9 /, "voice A's 16-step cycle = the loop it had (16)");
     /* Euclid was cleared: its knobs back to the defaults */
     let at2 = sent.params.length;
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync(40);                    /* button 3: Euclid again */
+    goMode("euc"); sync(40);                    /* Euclid again */
     assert.match(sent.params.slice(at2).map(([, v]) => v).join(";"), /euc 9 1 /);
     const evA = (o) => o.split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => c.startsWith("ev 9 0 ")).pop();
     const evBefore = evA(sent.params.slice(0, at).map(([, v]) => v).join(";"));
@@ -1741,7 +1764,7 @@ test("Capture in Euclid: its hits over the loop become the Notes sequence (repla
 
 test("Capture in Gen: the loop takes its line's length (5 steps); undo brings the loop back", () => {
     sync(40);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    goMode("euc"); sync();
     toMode3("gen");
     midi(0x90, 4, 127); cc(75, 10); midi(0x80, 4, 0);    /* some density */
     cc(77, 106); sync();                                 /* STEPS 16 -> 5 */
@@ -1757,12 +1780,12 @@ test("Capture in Gen: the loop takes its line's length (5 steps); undo brings th
 
 test("Euclid: the voice on the pads' label (EUC A C2); nothing in Gen's top bar (VARY is on knob 8); the pads' label is the key's root (F2 in F)", () => {
     sync(40);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    goMode("gen"); sync();
     toMode3("euc");
     wait(800); sent.printed.length = 0; ticks(5);
     let p = sent.printed;
     assert.ok(p.some((t) => /^EUC [AB] /.test(t)) && !p.some((t) => /VOICE/.test(t)), "the pads' label names the voice: " + p.join("|"));
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Gen */
+    goMode("gen"); sync();                      /* Gen */
     wait(50); sent.printed.length = 0; ticks(5);
     p = sent.printed;
     assert.ok(!p.some((t) => /VARY #/.test(t)), p.join("|"));
@@ -1782,7 +1805,7 @@ test("Euclid: the voice on the pads' label (EUC A C2); nothing in Gen's top bar 
 
 test("Gen / Euclid up to 64 steps: the line goes out in pieces; Right pages through it; a tap on page 2 mutes that step", () => {
     sync(40);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    goMode("gen"); sync();
     toMode3("gen");
     midi(0x90, 4, 127); cc(75, 10); midi(0x80, 4, 0);    /* density up */
     cc(77, 48); sync(40);                                /* STEPS: 16 -> 40 (2 detents a step) */
@@ -1805,7 +1828,7 @@ test("Gen / Euclid up to 64 steps: the line goes out in pieces; Right pages thro
 test("Euclid / Gen: Loop sets the steps (the voice shown / the line), from step 1; jog a page, Shift + jog a step", () => {
     sync(40);
     const lastCmd = (re) => cmds().split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => re.test(c)).pop();
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    goMode("euc"); sync();
     toMode3("euc");
     cc(58, 127); cc(58, 0); sync();                      /* Loop: latched */
     step(9); step(9, false); step(9); step(9, false); sync();   /* page 2, twice: up to its end */
@@ -1816,7 +1839,7 @@ test("Euclid / Gen: Loop sets the steps (the voice shown / the line), from step 
     cc(14, 127); sync();                                 /* jog back: to the page before */
     assert.equal(Number(lastCmd(/^ev 9 0 /).split(" ")[4]), 16);
     cc(58, 127); cc(58, 0); sync();                      /* Loop off */
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* Gen */
+    goMode("gen"); sync();                      /* Gen */
     cc(58, 127); cc(58, 0); sync();
     step(10); step(10, false); step(10); step(10, false); sync();
     assert.equal(Number(lastCmd(/^gen 9 /).split(" ")[6]), 48, "Gen: 48 steps");
@@ -1826,7 +1849,7 @@ test("Euclid / Gen: Loop sets the steps (the voice shown / the line), from step 
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
 });
 
-test("POLY: button 3 cycles to it; knobs 1-4 VELO LEN TUNE RATE, 5-8 divide (labelled /2B etc.); steps 9-12 / 13-16 toggle rhythms to A / B; hold a step + pad sets its note, a tap mutes it; Capture to Notes", () => {
+test("POLY: button 2 cycles to it; knobs 1-4 VELO LEN TUNE RATE, 5-8 divide (labelled /2B etc.); steps 9-12 / 13-16 toggle rhythms to A / B; hold a step + pad sets its note, a tap mutes it; Capture to Notes", () => {
     sync(40);
     const plain = () => cmds().split(";").map((x) => x.replace(/^\d+\|/, ""));
     const last = (re) => plain().filter((c) => re.test(c)).pop();
@@ -1872,7 +1895,7 @@ test("POLY: button 3 cycles to it; knobs 1-4 VELO LEN TUNE RATE, 5-8 divide (lab
     assert.match(out, /stp 9 0 [^;]* \d+/, "notes captured onto the steps");
     cc(56, 127); cc(56, 0); sync(40);                    /* undo: back in POLY as it was */
     assert.match(last(/^poly 9 /), /^poly 9 1 /);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* clear: back to the defaults */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* clear: back to the defaults */
     assert.match(last(/^poly 9 /), /^poly 9 1 100 2 6 4 5 3 2 1 2 0 0$/);
     assert.equal(last(/^pn 9 0 /), "pn 9 0 60 64 67 71");
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
@@ -1904,7 +1927,7 @@ test("Session view, Delete + a track: the whole track back to new (every mode's 
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
 });
 
-test("mode buttons: a plain tap never changes the mode (Shift + button does); Arp's own button still latches; in Session view a mode button goes back to the track", () => {
+test("mode buttons: a plain tap never changes the mode (Shift + button does); in Arp, button 2 latches; in Session view a mode button goes back to the track", () => {
     sync(40);
     const plain = () => cmds().split(";").map((x) => x.replace(/^\d+\|/, ""));
     const last = (re) => plain().filter((c) => re.test(c)).pop();
@@ -1912,7 +1935,7 @@ test("mode buttons: a plain tap never changes the mode (Shift + button does); Ar
     let at = sent.params.length;
     cc(42, 127); cc(42, 0); sync();                      /* plain tap on Arp: nothing */
     assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /arp 9 1 /, "a tap doesn't switch to Arp");
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();   /* Shift + Arp: Arp */
+    goMode("arp"); sync();   /* Shift + Arp: Arp */
     assert.match(last(/^arp 9 /), /^arp 9 1 /);
     at = sent.params.length;
     cc(42, 127); cc(42, 0); sync();                      /* a tap on Arp's own button: latch */
@@ -1920,7 +1943,7 @@ test("mode buttons: a plain tap never changes the mode (Shift + button does); Ar
     cc(42, 127); cc(42, 0); sync();                      /* unlatch */
     cc(50, 127); cc(50, 0); sync();   /* Session view */
     at = sent.params.length;
-    cc(41, 127); cc(41, 0); sync();                      /* a mode button: back to the track, no mode change */
+    cc(42, 127); cc(42, 0); sync();                      /* a mode button: back to the track, no mode change */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /pads 9 0/, "Note view again");
     assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /euc 9 1|gen 9 1|poly 9 1/);
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
@@ -1948,7 +1971,7 @@ test("playing, a held step's pads don't sound (they only set its notes); stopped
 
 test("Arp latched: TUNE moves the latched arp live (scale steps, Shift octaves); unlatching puts it back", () => {
     sync(40);
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();   /* Arp */
+    goMode("arp"); sync();   /* Arp */
     cc(42, 127); cc(42, 0); sync();                      /* latch */
     let at = sent.params.length;
     midi(0x90, 2, 127); cc(73, 2); midi(0x80, 2, 0); sync();   /* knob 3: 2 detents = +1 */
@@ -1981,31 +2004,35 @@ test("Gen: Shift + pad adds that note to Gen's notes (again: takes it out)", () 
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
 });
 
-test("Arp: Shift + pad adds a note to the held / latched arp (again: takes it out); the arp's notes light in Arp's colour", () => {
+test("Arp: Shift + pad adds a note to the held / latched arp (again: takes it out); its notes, what a tapped step takes, stay lit white", () => {
     sync(40);
     const padLed = (i) => { const m = sent.internal.filter((p) => p[1] === 0x90 && p[2] === 68 + i).pop(); return m && m[3]; };
     for (let i = 0; i < 32; i++) pad(i, false);          /* no pad left down by earlier tests */
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();   /* Arp */
+    goMode("arp"); sync();   /* Arp */
     cc(42, 127); cc(42, 0); sync();                      /* latch */
     pad(0); pad(0, false); sync();                       /* latched: pad 1's note */
-    assert.equal(padLed(0), 21, "the arp's note lit");
+    assert.equal(padLed(0), 120, "the selection: white");
     let at = sent.params.length;
     cc(49, 127); sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /pads -1 0/, "Shift: the pads stop feeding the arp");
     pad(4); pad(4, false); cc(49, 0); sync();
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /atog 9 \d+ \d+/);
-    assert.equal(padLed(4), 21, "added");
+    assert.equal(padLed(4), 120, "added");
+    at = sent.params.length;
+    step(9); step(9, false); sync();
+    assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /stp 9 9 (-?\d+ ){9}48 55(;|$)/, "a tapped step takes both");
+    cc(119, 127); step(9); step(9, false); cc(119, 0); sync();
     cc(49, 127); pad(4); pad(4, false); cc(49, 0); sync();
-    assert.notEqual(padLed(4), 21, "taken out");
-    cc(42, 127); cc(42, 0); sync();                      /* unlatch: it stops, its notes kept (dim) */
-    assert.equal(padLed(0), 63 + 2 * 21);
+    assert.notEqual(padLed(4), 120, "taken out");
+    cc(42, 127); cc(42, 0); sync();                      /* unlatch: it stops, its notes kept */
+    assert.equal(padLed(0), 120);
     cc(42, 127); cc(42, 0); sync();                      /* latch again: they play */
-    assert.equal(padLed(0), 21);
+    assert.equal(padLed(0), 120);
     at = sent.params.length;
     cc(71, 3); sync();                                   /* latched: VELO drives the arp's velocity */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /avel 9 \d+/);
     at = sent.params.length;
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();   /* hold Delete: the track cleared, the arp's notes too */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* hold Delete: the track cleared, the arp's notes too */
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /aclr 9/);
     assert.notEqual(padLed(0), 21);
     assert.notEqual(padLed(0), 63 + 2 * 21);
@@ -2063,8 +2090,8 @@ test("live changes: transpose / MUT / SPICE only on your notes (Notes / Chords; 
     const up = s0();
     assert.ok(up[0] > written[0]);
     /* Arp: its own steps, transposed too; knob 3 = TUNE (moves its chords) */
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* clear Arp's own sequence first */
+    goMode("arp"); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* clear Arp's own sequence first */
     pad(0); pad(0, false); step(2); step(2, false); sync();
     const arp = () => cmds().split(";").map((x) => x.replace(/^\d+\|/, "")).filter((c) => c.startsWith("stp 9 2 ")).pop().split(" ").slice(12).map(Number);
     const pad0 = Number(cmds().split(";").filter((c) => /pmap 0 /.test(c)).pop().split(" ")[2]);
@@ -2072,7 +2099,7 @@ test("live changes: transpose / MUT / SPICE only on your notes (Notes / Chords; 
     const a0 = arp();
     midi(0x90, 2, 127); cc(73, 2); midi(0x80, 2, 0); sync();   /* TUNE +1: the step itself moves */
     assert.ok(arp()[0] > a0[0]);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                    /* clear Arp */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                    /* clear Arp */
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
     /* Delete + button 4: all off */
     cc(119, 127); cc(40, 127); cc(40, 0); cc(119, 0); sync();
@@ -2089,7 +2116,7 @@ test("Capture in Euclid turns MUT / SPICE off: the new Notes sequence plays as c
     cc(40, 127); cc(40, 0); sync();                      /* Performance */
     cc(75, 8); cc(76, 4); sync();                        /* MUT, SPICE up */
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* back */
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();                      /* button 3 */
+    goMode("gen"); sync();                      /* button 2 */
     toMode3("euc");
     midi(0x90, 4, 127); cc(75, 8); midi(0x80, 4, 0); sync();   /* 4 hits */
     cc(52, 127); cc(52, 0); sync(40);                    /* Capture */
@@ -2108,7 +2135,7 @@ test("Capture in Euclid turns MUT / SPICE off: the new Notes sequence plays as c
 
 test("Gen + MUT (Performance knob 7): the line bends, rests stay rests, MUT off brings it back; SPICE stays Notes / Chords only", () => {
     sync(40);
-    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* Notes, then button 3 to Gen */
+    cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();                      /* Notes, then button 2 to Gen */
     toMode3("gen");
     midi(0x90, 4, 127); cc(75, 6); midi(0x80, 4, 0); sync();   /* DENS up: more notes */
     const plain = genLineNow();
@@ -2129,7 +2156,7 @@ test("Gen + MUT (Performance knob 7): the line bends, rests stay rests, MUT off 
 
 test("MUT warning (Euclid): up while the knob is held, gone right after letting go, even if the release goes astray", () => {
     sync(40);
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    goMode("gen"); sync();
     toMode3("euc");
     cc(40, 127); cc(40, 0); sync();                      /* Performance */
     const shown = () => { wait(150); ticks(3); sent.printed.length = 0; needsRedraw(); cc(49, 0); wait(150); ticks(5); return sent.printed.some((x) => /NOT EUCLID/.test(x)); };
@@ -2311,7 +2338,7 @@ test("step entry: hold Record + Play; pads go on the cursor step and it moves on
     assert.match(top(), /STEP 7/);
     /* hold Delete: the sequence cleared, the cursor back on step 1 */
     at = sent.params.length;
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     assert.equal(stp(at, 0).length, 11, "step 1 cleared");
     assert.match(top(), /STEP 1\b/);
     /* Record: just leaves step entry (no recording) */
@@ -2545,6 +2572,9 @@ test("Drum mode: Output MOVE + Type KIT; drum pads select a lane, Mute + pad mut
     assert.match(out, /pvel 0 0 0 0 0 16 32 48 64/, "velocity levels: the bottom two rows of the right half");
     assert.match(out, /prol 24 0 0 0 0 16 8 4 2/, "rolls: triplets on the top row");
     at = sent.params.length;
+    midi(0x90, 68 + 22, 100); midi(0xA0, 68 + 22, 50); midi(0xA0, 68 + 22, 80); midi(0xA0, 68 + 4, 60); sync(); pad(22, false); sync();
+    assert.match(since(at), /rlp 22 80/, "a roll pad's pressure to the DSP, the latest"); assert.doesNotMatch(since(at), /rlp 22 50|rlp 4 /, "not a velocity pad's");
+    at = sent.params.length;
     pad(1); pad(1, false); sync();                       /* drum 2 */
     assert.match(since(at), /pmap 0 36 37 38 39 37 37 37 37/, "the right half follows the selected drum");
     step(0); step(0, false); sync();                     /* a hit */
@@ -2593,7 +2623,7 @@ test("Drum mode: Output MOVE + Type KIT; drum pads select a lane, Mute + pad mut
     assert.match(since(at), /dln 15 1 37 100 2 100 0 0 16 /);
     /* mode buttons don't leave a kit */
     at = sent.params.length;
-    cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
     assert.doesNotMatch(since(at), /drum 15 0/);
     /* Session view tag */
     wait(3000); ticks(3);                                /* the knob screen gone */
@@ -2648,7 +2678,7 @@ test("Drum mode: Output MOVE + Type KIT; drum pads select a lane, Mute + pad mut
     assert.doesNotMatch(since(at), /grv /);
     pad(25); pad(25, false); sync(20);                   /* and off */
     assert.match(since(at), /hum 15 0/);
-    cc(41, 127); cc(41, 0); sync();                      /* back (mode button 3) */
+    cc(42, 127); cc(42, 0); sync();                      /* back (mode button 2) */
     /* recorded / captured pad hits land in their own lanes */
     const recStatus = (rn) => { dspStatus = `ver=54,ack=${lastSeq()},play=0,pos=-1,bpm=1200,rn=${rn}`; ticks(12); };
     dspRec = "n=0"; recStatus(5000);                      /* (the UI catches up with the event count) */
@@ -2714,7 +2744,7 @@ test("EVOL (Performance knob 5, was MUT): a live layer; Shift + knob 5 = DRIFT (
     cc(50, 127); cc(50, 0); pad(13); pad(13, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 6 */
     const plain = () => sent.params.map(([, v]) => v.replace(/^\d+\|/, "")).join(";").split(";");
     const lastStp = (i) => (plain().filter((c) => c.startsWith("stp 5 " + i + " ")).pop() || "").split(" ").slice(12).join(" ");
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     for (let i = 0; i < 16; i++) { step(i); pad(12 + (i % 4)); pad(12 + (i % 4), false); step(i, false); }
     sync();
     const written = Array.from({ length: 16 }, (_, i) => lastStp(i));
@@ -2739,16 +2769,16 @@ test("EVOL (Performance knob 5, was MUT): a live layer; Shift + knob 5 = DRIFT (
     cc(40, 127); cc(40, 0); sync();
 });
 
-test("FOLLOW: Keys & Scales Chord source sends its roots; Performance: pad 1 of the top row = Follow on / off, knobs 1-4 = HARM RNGE PHRS MODE; Session: hold a track's pad = its Performance knobs and top rows", () => {
+test("FOLLOW: Keys & Scales Follow track sends its roots; Performance: pad 1 of the top row = Follow on / off, knobs 1-4 = HARM RNGE PHRS MODE; Session: hold a track's pad = its Performance knobs and top rows", () => {
     sync(40);
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
     cc(50, 127); cc(50, 0); pad(8); pad(8, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 1 */
     let at = sent.params.length;
     cc(49, 127); step(8); step(8, false); cc(49, 0); sync();   /* Shift + Step 9: Keys & Scales */
-    jog(3); click(); jog(1); click(); sync();             /* Chord source: T1 */
+    jog(3); click(); jog(1); click(); sync();             /* Follow track: T1 */
     cc(51, 127); cc(51, 0); sync();
-    assert.match(since(at), /csrc 0/, "T1 is the chord source: " + since(at));
+    assert.match(since(at), /csrc 0/, "T1 is the Follow track: " + since(at));
     assert.match(since(at), /cdg 0 /, "its roots");
     at = sent.params.length;
     step(0); pad(15); pad(15, false); step(0, false); sync();   /* an F on its step 1 */
@@ -2789,14 +2819,14 @@ test("FOLLOW: Keys & Scales Chord source sends its roots; Performance: pad 1 of 
     pad(8); pad(24); pad(24, false); pad(8, false); sync();   /* the source itself can't follow */
     assert.doesNotMatch(since(at), /fol 0 /);
     cc(50, 127); cc(50, 0); sync();
-    cc(49, 127); step(8); step(8, false); cc(49, 0); jog(3); click(); jog(-1); click(); cc(51, 127); cc(51, 0); sync();   /* chord source off again */
+    cc(49, 127); step(8); step(8, false); cc(49, 0); jog(3); click(); jog(-1); click(); cc(51, 127); cc(51, 0); sync();   /* Follow track off again */
 });
 
 test("rotate: Loop + Left / Right, every mode: Notes' loop steps (wrapping round), one undo per Loop hold", () => {
     sync(40);
     cc(50, 127); cc(50, 0); pad(14); pad(14, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 7 */
     const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     step(0); pad(12); pad(12, false); step(0, false); step(15); pad(13); pad(13, false); step(15, false); sync();
     let at = sent.params.length;
     cc(58, 127); cc(63, 127); cc(63, 0); cc(58, 0); sync();   /* hold Loop + Right */
@@ -2806,7 +2836,7 @@ test("rotate: Loop + Left / Right, every mode: Notes' loop steps (wrapping round
     at = sent.params.length;
     cc(56, 127); cc(56, 0); sync();                       /* Undo: back */
     assert.match(since(at), /stp 6 0 [^;]* 72(;|$)/);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
 });
 
 test("Chords, a held step: knobs 5-7 = that step's chord SIZE / INV / SPRD (rebuilt on its own root), 8 its strum", () => {
@@ -2814,12 +2844,12 @@ test("Chords, a held step: knobs 5-7 = that step's chord SIZE / INV / SPRD (rebu
     cc(50, 127); cc(50, 0); pad(15); pad(15, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 8 */
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();   /* Shift + button 1: Chords */
     const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     step(0); pad(8); pad(8, false); step(0, false); sync();   /* a chord on step 1 */
     let first = since(0).split(";").filter((c) => c.startsWith("stp 7 0 ")).pop().split(" ").slice(12).map(Number);
     if (first.length === 1) {                             /* it was in Chords already: toggled to Notes; back */
         cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
-        cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+        cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
         step(0); pad(8); pad(8, false); step(0, false); sync();
         first = since(0).split(";").filter((c) => c.startsWith("stp 7 0 ")).pop().split(" ").slice(12).map(Number);
     }
@@ -2833,7 +2863,7 @@ test("Chords, a held step: knobs 5-7 = that step's chord SIZE / INV / SPRD (rebu
     step(0); for (let k = 0; k < 4; k++) cc(76, 1); step(0, false); sync();   /* knob 6: 1st inversion */
     const inv = since(at).split(";").filter((c) => c.startsWith("stp 7 0 ")).pop().split(" ").slice(12).map(Number);
     assert.ok(!inv.includes(first[0]) && inv.includes(first[0] + 12), "the root went up an octave: " + inv);
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();   /* back to Notes */
 });
 
@@ -2997,7 +3027,7 @@ test("Key (root) change: MEL tracks move by the interval (C -> D: every note up 
 test("several steps held: knobs and arrows edit them all (Move); a later empty step still sets the length", () => {
     sync(40);
     cc(50, 127); cc(50, 0); pad(15); pad(15, false); cc(50, 127); cc(50, 0); sync();   /* Session: track 8 */
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();                       /* clear it */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();                       /* clear it */
     const last = (s, at) => cmds().split(";").slice(at).map((x) => x.replace(/^\d+\|/, "")).filter((c) => c.startsWith("stp 7 " + s + " ")).pop();
     for (const s of [0, 2, 5]) { step(s); pad(8); pad(8, false); step(s, false); sync(); }
     const at = cmds().split(";").length;
@@ -3134,8 +3164,11 @@ test("Session view: the selected track muted blinks (its pad light grey / off) a
 test("Capture on a latched Arp: the latched notes arpeggiated across the whole loop become the Notes sequence", () => {
     sync(40);
     cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();     /* Arp */
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();     /* latch */
+    goMode("arp"); sync();     /* Arp */
+    cc(42, 127); cc(42, 0); sync();     /* latch */
+    pad(7); pad(7, false); step(1); step(1, false); sync();    /* a step of another note: ignored while latched */
+    const other = Number((sent.params.map(([, v]) => v).join(";").match(/stp \d+ 1 (?:-?\d+ ){9}(\d+)(?![^]*stp \d+ 1 )/) || [])[1]);
+    assert.ok(other > 0);
     pad(0); pad(2); pad(0, false); pad(2, false); sync();      /* a two-note chord, latched */
     const at = sent.params.length;
     cc(52, 127); cc(52, 0); sync(80);                    /* Capture */
@@ -3143,6 +3176,7 @@ test("Capture on a latched Arp: the latched notes arpeggiated across the whole l
     const t = Number((out.match(/arp (\d+) 0 /) || [])[1]);
     assert.ok(t >= 0, "to Notes");
     const filled = new Set([...out.matchAll(new RegExp("stp " + t + " (\\d+) \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+", "g"))].map((m) => Number(m[1])));
+    assert.doesNotMatch(out, new RegExp("stp " + t + " \\d+ (?:-?\\d+ ){9}(?:\\d+ )*" + other + "( |;|$)"), "not the step's note");
     assert.equal(filled.size, 16, "every step of the 16-step loop: " + [...filled]);
     cc(56, 127); cc(56, 0); sync();                      /* undo */
     cc(49, 127); cc(43, 127); cc(43, 0); cc(49, 0); sync();
@@ -3208,7 +3242,7 @@ test("screen reader: where you are, the knob turned (name, value with units), a 
     sync(40);
     const spoken = globalThis.__spoken || [];
     let at = spoken.length;
-    cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); wait(200); sync();   /* Arp */
+    goMode("arp"); wait(200); sync();   /* Arp */
     let said = spoken.slice(at).join(" | ");
     assert.match(said, /Track \d+, arp/, "the mode: " + said);
     at = spoken.length;
@@ -3221,7 +3255,7 @@ test("screen reader: where you are, the knob turned (name, value with units), a 
 test("MOONO: Shift + Sample on a MOONO track = Moono's own screen and knobs; Sample comes back", () => {
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
-    settings(); click(); jog(30); click(); settings();   /* Output: MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings();   /* Output: MOONO */
     const at0 = sent.params.length;
     sync();
     const tr = /rout (\d+) 4/.exec(sent.params.slice(at0 - 40).map(([, v]) => v).join(";"));
@@ -3232,7 +3266,14 @@ test("MOONO: Shift + Sample on a MOONO track = Moono's own screen and knobs; Sam
     sent.printed.length = 0; ticks(3); wait(300); ticks(3);
     const shown = sent.printed.join(" ");
     assert.match(shown, /CUT/, "Moono's PLAY page: " + shown);
-    midi(0x90, 0, 127); cc(71, 3); midi(0x80, 0, 0);     /* knob 1 = CUT */
+    {                                                    /* Shift + Volume: the tempo takes the screen, then it's back (user 2026-12-18) */
+        cc(49, 127); cc(79, 1); sent.printed.length = 0; wait(100); ticks(3);
+        assert.ok(sent.printed.includes("TEMPO") && !sent.printed.some((x) => /^CUT/.test(x)), sent.printed.join("|"));
+        cc(79, 127); cc(49, 0); wait(850); sent.printed.length = 0; ticks(3); wait(300); ticks(6);   /* (12 in all: see above) */
+           
+        assert.ok(!sent.printed.includes("TEMPO") && sent.printed.some((x) => /^CUT/.test(x)), "back: " + sent.printed.join("|"));
+    }
+    midi(0x90, 6, 127); cc(77, 3); midi(0x80, 6, 0);     /* knob 7 = CUT */
     const mine = sent.params.slice(at).filter(([k]) => k.startsWith("mno:")).map(([k]) => k);
     assert.deepEqual(mine, ["mno:" + t + ":cutoff"], "the turn went to the track's Moono");
     assert.ok(!sent.params.slice(at).some(([k, v]) => k === "cmd" && new RegExp("(^|;|\\|)cc " + t + " ").test(v)), "not a seque CC knob");
@@ -3314,7 +3355,7 @@ test("MOONO: on a MOONO track Sample = Moono; a held step + a Moono knob = that 
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings();   /* Output: MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings();   /* Output: MOONO */
     sync();
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const locks = (from) => sent.params.slice(from).filter(([k]) => k === "mnl:" + t).map(([, v]) => v);
@@ -3323,7 +3364,7 @@ test("MOONO: on a MOONO track Sample = Moono; a held step + a Moono knob = that 
     assert.match(sent.printed.join(" "), /CUT/, "Moono's screen");
     let at = sent.params.length;
     step(4);                                             /* hold step 5 (empty) */
-    midi(0x90, 0, 127); cc(71, 3); midi(0x80, 0, 0);     /* CUT */
+    midi(0x90, 6, 127); cc(77, 3); midi(0x80, 6, 0);     /* CUT */
     step(4, false); ticks(3);
     assert.ok(!sent.params.slice(at).some(([k]) => k === "mno:" + t + ":cutoff"), "the knob's own value untouched");
     const L = mnlLanes(locks(0)).cutoff;
@@ -3333,7 +3374,7 @@ test("MOONO: on a MOONO track Sample = Moono; a held step + a Moono knob = that 
     assert.ok(!/(^|;|\|)stp \d+ 4 /.test(sent.params.slice(at).map(([, v]) => v).join(";")), "the step was not toggled");
     /* Delete + touch, the step held: its value gone */
     at = sent.params.length;
-    step(4); cc(119, 127); midi(0x90, 0, 127); midi(0x80, 0, 0); cc(119, 0); step(4, false); ticks(3);
+    step(4); cc(119, 127); midi(0x90, 6, 127); midi(0x80, 6, 0); cc(119, 0); step(4, false); ticks(3);
     assert.deepEqual(locks(at), ["all -"], "cleared");
     /* recording, playing: CUT held over steps 6 and 7 */
     let pul = 30;
@@ -3341,9 +3382,9 @@ test("MOONO: on a MOONO track Sample = Moono; a held step + a Moono knob = that 
     playing();
     cc(86, 127); cc(86, 0); playing();
     at = sent.params.length;
-    midi(0x90, 0, 127); cc(71, 2); playing(3);
+    midi(0x90, 6, 127); cc(77, 2); playing(3);
     pul = 36; playing(3); wait(100); playing(3);
-    midi(0x80, 0, 0); playing(3);
+    midi(0x80, 6, 0); playing(3);
     const R = mnlLanes(locks(0)).cutoff;
     assert.ok(R, "recorded: " + locks(at).join(" | "));
     assert.ok(R[30] !== null && R[36] !== null && R[29] === null && R[37] === null, "from step 6's start to the playhead in step 7: " + R.slice(28, 39).join(","));
@@ -3360,7 +3401,7 @@ test("CC mode left on from a USB track never reaches a MOONO track: no CC knobs 
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     cc(118, 127); cc(118, 0); sync();                    /* USB track: CC mode on */
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();   /* this track: MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* this track: MOONO */
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const sampleLed = () => sent.internal.filter((p) => p[1] === 0xB0 && p[2] === 118).map((p) => p[3]).pop();
     assert.notEqual(sampleLed(), 10, "Sample isn't CC green on a MOONO track");
@@ -3370,7 +3411,7 @@ test("CC mode left on from a USB track never reaches a MOONO track: no CC knobs 
     assert.ok(!new RegExp("(^|;|\\|)(cc|ccc) " + t + " ").test(sent.params.slice(at).map(([, v]) => v).join(";")), "no CC sent from its knobs");
     cc(118, 127); cc(118, 0); ticks(3);                  /* Sample: Moono */
     at = sent.params.length;
-    cc(71, 2); ticks(2);
+    cc(77, 2); ticks(2);
     assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":cutoff"), "Moono's knobs");
     cc(118, 127); cc(118, 0); ticks(3);                  /* Sample: back */
     at = sent.params.length;
@@ -3384,17 +3425,17 @@ test("MOONO: an automated Moono control is underlined, its knob blinks; Delete +
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const locks = (from) => sent.params.slice(from).filter(([k]) => k === "mnl:" + t).map(([, v]) => v);
     cc(118, 127); cc(118, 0); ticks(3);                  /* Moono */
-    step(2); midi(0x90, 0, 127); cc(71, 3); midi(0x80, 0, 0); step(2, false); ticks(3);   /* CUT on step 3 */
-    const lit = () => sent.internal.filter((p) => p[1] === 0xB0 && p[2] === 71).map((p) => p[3]);
+    step(2); midi(0x90, 6, 127); cc(77, 3); midi(0x80, 6, 0); step(2, false); ticks(3);   /* CUT on step 3 */
+    const lit = () => sent.internal.filter((p) => p[1] === 0xB0 && p[2] === 77).map((p) => p[3]);
     const seen = new Set();
     for (let k = 0; k < 8; k++) { wait(160); ticks(4); lit().slice(-1).forEach((c) => seen.add(c)); }
     assert.ok(seen.size >= 2, "CUT's light blinks: " + [...seen]);
     let at = sent.params.length;
-    cc(119, 127); midi(0x90, 0, 127); midi(0x80, 0, 0); cc(119, 0); ticks(3);   /* Delete + touch CUT */
+    cc(119, 127); midi(0x90, 6, 127); midi(0x80, 6, 0); cc(119, 0); ticks(3);   /* Delete + touch CUT */
     assert.deepEqual(locks(at), ["all -"], "its automation gone");
     assert.ok(!sent.params.slice(at).some(([k]) => k === "mno:" + t + ":cutoff"), "the knob itself kept");
     at = sent.params.length;
@@ -3414,7 +3455,7 @@ test("an old CC lane on a track made MOONO becomes its Moono automation (by Moon
     step(15); cc(71, 5); step(15, false); sync();         /* CC knob 1 on step 16 */
     cc(118, 127); cc(118, 0); sync();
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync(); ticks(3);   /* MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync(); ticks(3);   /* MOONO */
     const out = sent.params.slice(at0);
     const t = /rout (\d+) 4/.exec(out.map(([, v]) => v).join(";"))[1];
     const L = mnlLanes(sent.params.filter(([k]) => k === "mnl:" + t).map(([, v]) => v)).cutoff;
@@ -3441,7 +3482,7 @@ test("hold a step + press a later filled step: its length reaches through it (a 
 test("MOONO: a step held on Moono's screen shows its values (STEP n on top, values for the names); let go, the names", () => {
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
-    settings(); click(); jog(30); click(); settings(); sync();
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();
     cc(118, 127); cc(118, 0); ticks(3); wait(300); ticks(3);   /* Moono */
     const screen = () => { sent.printed.length = 0; wait(300); ticks(4); return sent.printed.join("|"); };
     assert.match(screen(), /CUT/, "names");
@@ -3459,12 +3500,12 @@ test("a MOONO track: clearing the sequence (Delete held) and Delete + step take 
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const locks = (from) => sent.params.slice(from).filter(([k]) => k === "mnl:" + t).map(([, v]) => v);
     pad(0); pad(0, false); step(2); step(2, false); step(5); step(5, false); sync();   /* notes on 3 and 6 */
     cc(118, 127); cc(118, 0); ticks(3);                  /* Moono: CUT on steps 3 and 6 */
-    for (const s of [2, 5]) { step(s); midi(0x90, 0, 127); cc(71, 3); midi(0x80, 0, 0); step(s, false); ticks(3); }
+    for (const s of [2, 5]) { step(s); midi(0x90, 6, 127); cc(77, 3); midi(0x80, 6, 0); step(s, false); ticks(3); }
     cc(118, 127); cc(118, 0); ticks(3);
     let at = sent.params.length;
     cc(119, 127); step(2); step(2, false); cc(119, 0); sync();   /* Delete + step 3 */
@@ -3476,38 +3517,80 @@ test("a MOONO track: clearing the sequence (Delete held) and Delete + step take 
     cc(56, 127); cc(56, 0); sync();                      /* undo: back */
     assert.ok(hasStep(mnlLanes(locks(0)).cutoff, 2), "undo: step 3's value back");
     at = sent.params.length;
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();   /* Delete held: the sequence */
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* Delete held: the sequence */
     assert.deepEqual(locks(at), ["all -"], "all of it gone");
     at = sent.params.length;
     cc(56, 127); cc(56, 0); sync();
     assert.ok(hasStep(mnlLanes(locks(0)).cutoff, 5), "undo: the automation back");
     assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), new RegExp("stp " + t + " 5 \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d+ -?\\d+ \\d+ \\d+ \\d"), "and the notes");
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
     settings(); click(); jog(-7); click(); settings(); sync();
 });
 
+test("MOONO: the jog click on its track opens its presets; loaded or Back = the track's view again; in Performance still the mod wheel (user 2026-12-19)", () => {
+    const click = () => { cc(3, 127); cc(3, 0); };
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d);
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* Output MOONO */
+    const screen = () => { sent.printed.length = 0; wait(300); ticks(4); return sent.printed.join("|"); };
+    const get = globalThis.host_module_get_param;
+    globalThis.host_module_get_param = (k) => /:preset_count$/.test(k) ? "2" : /:preset_names$/.test(k) ? "FIRST ONE|SECOND ONE" : /:preset$/.test(k) ? "0" : get(k);
+    try {
+        const before = screen();
+        assert.doesNotMatch(before, /SECOND ONE|CUT/, "the track's view: " + before);
+        click();
+        { const x = screen(); assert.match(x, /SECOND ONE/, "the presets: " + x); }
+        cc(51, 127); cc(51, 0);
+        assert.doesNotMatch(screen(), /SECOND ONE|CUT/, "Back: the track's view, not Moono's pages");
+        click(); cc(14, 1);
+        let at = sent.params.length;
+        click();
+        assert.ok(sent.params.slice(at).some(([k, v]) => /^mno:\d+:preset$/.test(k) && v === "1"), "loaded");
+        assert.doesNotMatch(screen(), /SECOND ONE\||CUT/, "and back on the track's view");
+        click(); cc(14, 125); click(); cc(51, 127); cc(51, 0);   /* Settings; Back: the list still */
+        assert.match(screen(), /SECOND ONE/);
+        cc(51, 127); cc(51, 0);
+        cc(40, 127); cc(40, 0); at = sent.params.length; click(); sync();   /* Performance */
+        assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /cc \d+ 1 0/, "the mod wheel to 0");
+        assert.doesNotMatch(screen(), /SECOND ONE/);
+        cc(43, 127); cc(43, 0); sync();
+        cc(118, 127); cc(118, 0); ticks(3); click(); cc(51, 127); cc(51, 0);   /* from Moono's own screen: Back stays on it */
+        assert.match(screen(), /CUT/);
+        cc(118, 127); cc(118, 0); ticks(3);
+        settings(); click(); jog(-7); click(); settings(); sync();
+    } finally { globalThis.host_module_get_param = get; }
+});
+
 test("MOONO: recording, a touched Moono knob (even still) writes over what was there, a step's own value too", () => {
+    {   /* from a status read (every 4 ticks), whatever ran before: the points it records depend on it */
+        const get = globalThis.host_module_get_param; let read = false;
+        globalThis.host_module_get_param = (k) => { if (k === "status") read = true; return get(k); };
+        while (!read) globalThis.tick();
+        globalThis.host_module_get_param = get;
+        ticks(0);
+    }
+    cc(50, 127); cc(50, 0); cc(119, 127); pad(1); wait(700); ticks(2); pad(1, false); cc(119, 0); cc(50, 127); cc(50, 0); sync();   /* a clean track (Delete + its Session pad held) */
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const lanes = () => mnlLanes(sent.params.filter(([k]) => k === "mnl:" + t).map(([, v]) => v));
     cc(118, 127); cc(118, 0); ticks(3);                  /* Moono */
-    step(5); ticks(2); midi(0x90, 0, 127); cc(71, 5); midi(0x80, 0, 0); ticks(2); step(5, false); ticks(3);   /* step 6: its own CUT */
+    step(5); ticks(2); midi(0x90, 6, 127); cc(77, 5); midi(0x80, 6, 0); ticks(2); step(5, false); ticks(3);   /* step 6: its own CUT */
     const own = stepPts(lanes().cutoff, 5)[0];
     assert.ok(own > 0.06, "step 6's value: " + own);
     let pul = 30;
     const playing = (n = 12) => { for (let k = 0; k < n; k++) { dspStatus = `ver=23,ack=${lastSeq()},play=1,pos=0,pul=${pul},bpm=1200,cin=0`; globalThis.tick(); } };
     playing(); cc(86, 127); cc(86, 0); playing();
-    midi(0x90, 0, 127); playing(3);                      /* touched, not turned */
+    midi(0x90, 6, 127); playing(3);                      /* touched, not turned */
     for (pul = 31; pul <= 35; pul++) playing(2);
-    midi(0x80, 0, 0); playing(3);
+    midi(0x80, 6, 0); playing(3);
     const L = lanes().cutoff;
     assert.ok(stepPts(L, 5).every((x) => x !== null && Math.abs(x - own) > 0.005), "step 6 written over with the knob's own: " + stepPts(L, 5));
     cc(86, 127); cc(86, 0);
     dspStatus = `ver=23,ack=${lastSeq()},play=0,pos=-1,pul=-1,bpm=1200,cin=0`; ticks(6);
-    cc(119, 127); midi(0x90, 0, 127); midi(0x80, 0, 0); cc(119, 0); ticks(3);   /* Delete + touch: its automation gone */
+    cc(119, 127); midi(0x90, 6, 127); midi(0x80, 6, 0); cc(119, 0); ticks(3);   /* Delete + touch: its automation gone */
     assert.equal(lanes().cutoff, undefined);
     cc(118, 127); cc(118, 0); ticks(3);
     settings(); click(); jog(-7); click(); settings(); sync();
@@ -3517,13 +3600,13 @@ test("MOONO: a Moono macro knob is sequenced like a control (its knob's value, p
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const lanes = () => mnlLanes(sent.params.filter(([k]) => k === "mnl:" + t).map(([, v]) => v));
     const get = globalThis.host_module_get_param;
     globalThis.host_module_get_param = (k) => (k === "mno:" + t + ":macro1" ? "d|BRIT|cutoff:3" : k === "mno:" + t + ":macro1_v" ? "0" : get(k));
     cc(118, 127); cc(118, 0); ticks(3);                  /* Moono */
-    for (let p = 0; p < 12; p++) { jog(1); ticks(1); }   /* to MACRO (the last page: the jog stops there) */
+    /* (BRIT: MAIN, Moono's first page, knob 1) */
     step(5); ticks(2); midi(0x90, 0, 127); cc(71, 5); midi(0x80, 0, 0); ticks(2); step(5, false); ticks(3);   /* step 6: BRIT +0.25 */
     const L = lanes().macro1_v;
     assert.ok(L, "a lane for macro 1's knob: " + Object.keys(lanes()));
@@ -3535,22 +3618,78 @@ test("MOONO: a Moono macro knob is sequenced like a control (its knob's value, p
     settings(); click(); jog(-7); click(); settings(); sync();
 });
 
-test("MOONO: on Moono's screen, Delete held alone clears the track (a tap says hold; Delete + a knob doesn't)", () => {
+test("MOONO: on Moono's screen, Delete + mode button 1 clears the track (a tap or a hold says how; Delete + a knob doesn't)", () => {
     const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
-    settings(); click(); jog(30); click(); settings(); sync();   /* Output: MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* Output: MOONO */
     step(0); step(0, false); sync();                     /* a note on step 1 */
     cc(118, 127); cc(118, 0); ticks(3); wait(300); ticks(3);   /* Moono's screen */
     sent.printed.length = 0;
     cc(119, 127); cc(119, 0); ticks(3); wait(300); ticks(3);   /* a tap */
-    assert.match(sent.printed.join(" "), /HOLD DELETE TO CLEAR/, "a tap says hold: " + sent.printed.join(" ").slice(0, 300));
+    assert.match(sent.printed.join(" "), /DELETE \+ MODE: CLEAR/, "a tap says how: " + sent.printed.join(" ").slice(0, 300));
     sent.printed.length = 0;
     cc(119, 127); midi(0x90, 0, 127); wait(700); ticks(2); midi(0x80, 0, 0); cc(119, 0); ticks(3); wait(300); ticks(3);   /* Delete + touch knob 1: that knob */
     assert.doesNotMatch(sent.printed.join(" "), /CLEARED/, "Delete + a knob doesn't clear");
     sent.printed.length = 0;
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); ticks(3); wait(300); ticks(3);   /* held alone */
-    assert.match(sent.printed.join(" "), /CLEARED/, "held alone: the track cleared");
+    cc(119, 127); wait(700); ticks(2); cc(119, 0); ticks(3); wait(300); ticks(3);   /* held alone: nothing */
+    assert.doesNotMatch(sent.printed.join(" "), /CLEARED/, "held alone doesn't clear");
+    sent.printed.length = 0;
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); ticks(3); wait(300); ticks(3);   /* + mode button 1 */
+    assert.match(sent.printed.join(" "), /CLEARED/, "Delete + mode: the track cleared");
     cc(118, 127); cc(118, 0); ticks(3);                  /* Sample: back */
+    settings(); click(); jog(-7); click(); settings(); sync();   /* back to USB 10 */
+});
+
+test("MOONO: mode button 3 = its FX page on the knobs, as Dromo's; again = back; held = only while held; from Performance and Session view too", () => {
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
+    const btn = (n) => { const m = sent.internal.filter((p) => p[1] === 0xB0 && p[2] === n).pop(); return m && m[3]; };
+    const screen = () => { ticks(3); wait(300); sent.printed.length = 0; ticks(3); wait(300); ticks(3); return sent.printed.join(" "); };
+    const tap = (b) => { cc(b, 127); cc(b, 0); ticks(8); };
+    const set = (from) => sent.params.slice(from).filter(([k]) => /^mno:/.test(k)).map(([k]) => k).join(" ");
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* Output: MOONO */
+    wait(3000); ticks(8);
+    const dim = 0;
+    assert.equal(btn(41), 0, "button 3 dark until you're on it"); assert.notEqual(btn(43), 0, "button 1: the track's page");
+    tap(41);
+    assert.match(screen(), /FDBK/, "its FX page"); assert.equal(btn(41), 17); assert.equal(btn(43), 0, "only the page you're on");
+    let at = sent.params.length;
+    midi(0x90, 1, 127); cc(72, 3); midi(0x80, 1, 0); ticks(3);
+    assert.match(set(at), /dly_fdbk/, "knob 2 is the feedback");
+    tap(41);
+    assert.doesNotMatch(screen(), /FDBK/, "again: back to the track"); assert.equal(btn(41), dim);
+    cc(41, 127); ticks(3); cc(72, 3); cc(41, 0); ticks(8);                /* a knob turned while it's down */
+    assert.equal(btn(41), dim, "momentary");
+    cc(41, 127); wait(600); ticks(3); assert.equal(btn(41), 17); cc(41, 0); ticks(8);   /* held */
+    assert.equal(btn(41), dim, "held: back when let go");
+    tap(118); tap(41);                                   /* from Moono's own screen (Main) */
+    assert.match(screen(), /FDBK/);
+    tap(41);
+    assert.match(screen(), /fDEC/, "back on the page it came from"); assert.ok([43, 42, 41, 40].every((b) => btn(b) === 0), "Moono's own pages: none");
+    jog(1); jog(1); jog(1); assert.match(screen(), /FILTER 4\/6/); jog(1); assert.match(screen(), /LFO 5\/6/, "the jog passes over FX"); for (let k = 0; k < 4; k++) jog(-1);
+    tap(118);
+    tap(40); tap(41);                                    /* Performance: stays on under it */
+    assert.equal(btn(41), 17); assert.equal(btn(40), 0, "FX over Performance: only 3 lit"); assert.equal(btn(43), 0);
+    tap(40);                                             /* button 4: off FX, Performance's knobs */
+    assert.equal(btn(41), dim); assert.equal(btn(40), 24);
+    tap(41); tap(43);                                    /* button 1: off both */
+    assert.equal(btn(41), dim); assert.equal(btn(40), 0);
+    assert.doesNotMatch(screen(), /FDBK/, "the track's own knobs");
+    for (const open of [41, 118]) for (const b of [43, 42]) {   /* FX, or Moono's own screen: 1 or 2 = back to the track */
+        tap(open); assert.match(screen(), /FDBK|fDEC/);
+        at = sent.params.length;
+        tap(b); assert.match(screen(), /VELO/, "button " + b);
+        assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /latch|arp \d+ 1|euc \d+ 1/, "nothing else changes");
+    }
+    tap(41); goMode("arp"); assert.match(screen(), /VELO/, "Shift + 2: the mode, and its knobs");
+    tap(41); at = sent.params.length; tap(42);
+    assert.doesNotMatch(sent.params.slice(at).map(([, v]) => v).join(";"), /latch/, "in Arp: back first, no latch");
+    cc(49, 127); tap(43); cc(49, 0); sync();
+    tap(50);                                             /* Session view */
+    assert.ok([43, 42, 41, 40].every((b) => btn(b) === 0), "Session view: none");
+    cc(41, 127); wait(600); ticks(3); assert.match(screen(), /FDBK/, "from Session view"); cc(41, 0); ticks(8);
+    assert.equal(btn(41), dim); at = sent.params.length;
+    tap(41); assert.equal(btn(41), 17, "a tap stays"); tap(41);
     settings(); click(); jog(-7); click(); settings(); sync();   /* back to USB 10 */
 });
 
@@ -3564,10 +3703,10 @@ test("Capture on a MOONO track (Gen, Euclid, POLY): the same notes as on a MOVE 
         const at0 = sent.params.length;
         settings(); click(); jog(k); click(); settings(); sync();   /* Output */
         const t = /rout (\d+) /.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
-        for (let n = 0; n < 4; n++) {                    /* Shift + button 3 until it's the mode */
+        for (let n = 0; n < 4; n++) {                    /* Shift + button 2 until it's the mode */
             const g = plain().filter((c) => c.startsWith(mode + " " + t + " ")).pop();
             if (g && g.startsWith(mode + " " + t + " 1 ")) break;
-            cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+            cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
         }
         if (mode !== "poly") { midi(0x90, 4, 127); cc(75, 10); midi(0x80, 4, 0); sync(); }   /* some density / hits */
         const at = sent.params.length;
@@ -3575,7 +3714,7 @@ test("Capture on a MOONO track (Gen, Euclid, POLY): the same notes as on a MOVE 
         const out = sent.params.slice(at).map(([, v]) => v).join(";");
         const steps = [...out.matchAll(new RegExp("stp " + t + " (\\d+) [^;]*", "g"))].map((m) => m[0]).filter((c) => c.split(" ").length > 12);
         got[mode + " " + name] = steps.map((c) => c.split(" ").slice(2, 3).concat(c.split(" ").slice(12)).join(":")).join(" ");
-        cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();   /* clear */
+        cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();   /* clear */
         settings(); click(); jog(-k); click(); settings(); sync();   /* back to USB 10 */
     }
     for (const mode of ["gen", "euc", "poly"]) {
@@ -3601,9 +3740,9 @@ test("Capture in Gen at its own rate: the Notes sequence takes that rate (the tr
     const plain = () => cmds().split(";").map((x) => x.replace(/^\d+\|/, ""));
     sync(40);
     let t = null;
-    for (let n = 0; n < 4 && t === null; n++) {          /* Shift + button 3 until the track is in Gen */
+    for (let n = 0; n < 4 && t === null; n++) {          /* Shift + button 2 until the track is in Gen */
         const at0 = sent.params.length;
-        cc(49, 127); cc(41, 127); cc(41, 0); cc(49, 0); sync();
+        cc(49, 127); cc(42, 127); cc(42, 0); cc(49, 0); sync();
         const m = /(?:^|;|\|)gen (\d+) 1 /.exec(sent.params.slice(at0).map(([, v]) => v).join(";"));
         if (m) t = m[1];
     }
@@ -3620,7 +3759,7 @@ test("Capture in Gen at its own rate: the Notes sequence takes that rate (the tr
     assert.match(out, new RegExp("spd " + t + " " + genPps + "(;|$)"), "the track's speed = Gen's rate");
     assert.equal(steps.length, 16, "all 16 notes, one a step: " + steps.length);
     cc(56, 127); cc(56, 0); sync(40);                    /* undo */
-    cc(119, 127); wait(700); ticks(2); cc(119, 0); sync();
+    cc(119, 127); cc(43, 127); cc(43, 0); cc(119, 0); sync();
 });
 
 test("MOONO: a pad's pressure goes to the track's Moono (mpr; the DSP takes its own copy first)", () => {
@@ -3628,7 +3767,7 @@ test("MOONO: a pad's pressure goes to the track's Moono (mpr; the DSP takes its 
     const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
     sync(40);
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();   /* Output: MOONO */
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* Output: MOONO */
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     const at = sent.params.length;
     midi(0x90, 68, 100); midi(0xA0, 68, 90); midi(0xA0, 68, 110); sync(); midi(0x80, 68, 0); sync();
@@ -3644,7 +3783,7 @@ test("MOONO: a track's saved sound waits until its Moono exists in the DSP (rout
     const get = globalThis.host_module_get_param;
     sync(40);
     const at0 = sent.params.length;
-    settings(); click(); jog(30); click(); settings(); sync();   /* Output: MOONO (its voice answers: ready) */
+    settings(); click(); jog(30); jog(-1); click(); settings(); sync();   /* Output: MOONO (its voice answers: ready) */
     const t = /rout (\d+) 4/.exec(sent.params.slice(at0).map(([, v]) => v).join(";"))[1];
     globalThis.host_module_get_param = (k) => (k === "mno:" + t + ":state" ? "moono=6;cutoff=0.123" : get(k));
     settings(); click(); jog(-7); click(); settings(); sync();   /* USB: the sound read and kept, "cutoff=0.123" */
@@ -3771,4 +3910,143 @@ test("CC mode on: the track's device and channel, big (no device: CC KNOBS)", ()
     const seen = flash();
     assert.match(seen, /SYNTH A\|CH \d+/, "the device, then its channel");
     settings(); jog(2); click(); jog(-9); click(); jog(-2); settings();  /* back to GENERIC */
+});
+
+test("DFAM: Output DFAM = a MOONO track on the DFAM engine; knobs the PITCH row (Shift: fine), mode 2 held VELOCITY, Capture TEMP, no pad in the DSP's map, pads its steps, Shift + Play silence / run, Sample its panel", () => {
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d), click = () => cc(3, 127);
+    const settings = () => { cc(49, 127); cc(50, 127); cc(50, 0); cc(49, 0); };
+    const get = globalThis.host_module_get_param;
+    globalThis.host_module_get_param = (k) => (/^mno:\d+:engine$/.test(k) ? "dfam" : /^mno:\d+:df_c\d$/.test(k) ? "-1" : get(k));
+    try {
+        const cmds = (from) => sent.params.slice(from).map(([, v]) => v).join(";");
+        goMode("euc");  /* Euclid: an old sequence */
+        sync(); let was = sent.params.length;
+        settings(); click(); jog(30); ticks(5); sync();
+        assert.ok(!/euc \d+ 0 /.test(cmds(was)), "Output still being turned: nothing cleared yet");
+        was = sent.params.length;
+        click(); settings(); sync(); ticks(3); sync();   /* Output: DFAM, the last */
+        assert.match(cmds(was), /euc \d+ 0 /, "a DFAM now: its old Euclid gone");
+        was = sent.params.length;
+        cc(56, 127); cc(56, 0); sync();
+        assert.match(cmds(was), /euc \d+ 1 /, "Undo brings it back (the DSP keeps it off the DFAM)");
+        cc(49, 127); cc(56, 127); cc(56, 0); cc(49, 0); sync();   /* and Redo */
+        {                                                    /* Shift + Volume: the tempo takes the screen, then it's back (user 2026-12-18) */
+            cc(49, 127); cc(79, 1); sent.printed.length = 0; wait(100); ticks(3);
+            assert.ok(sent.printed.includes("TEMPO") && !sent.printed.some((x) => /^PITCH/.test(x)), sent.printed.join("|"));
+            cc(79, 127); cc(49, 0); wait(850); sent.printed.length = 0; ticks(3); wait(300); ticks(6);   /* (12 in all: see above) */
+           
+            assert.ok(!sent.printed.includes("TEMPO") && sent.printed.some((x) => /^PITCH/.test(x)), "back: " + sent.printed.join("|"));
+        }
+        const all = () => sent.params.map(([k, v]) => k + "=" + v);
+        const eng = all().filter((x) => /^mno:\d+:engine=dfam$/.test(x));
+        assert.ok(eng.length, "its plugin on the DFAM engine");
+        const t = /^mno:(\d+):/.exec(eng.at(-1))[1];
+        assert.ok(all().some((x) => x.startsWith("mno:" + t + ":df_feel=")), "the song's swing / GROOVE for its Sync clock");
+        assert.match(sent.params.map(([, v]) => v).join(";"), /pmap 0 -1 -1 -1 -1 -1 -1 -1 -1/, "no pad plays in the DSP (rows 1-2: the UI, song stopped)");
+        let at = sent.params.length;
+        cc(71, 5);                                       /* knob 1: step 1's pitch */
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_p1"), "knob 1 = step 1's pitch");
+        at = sent.params.length;
+        const on = (k) => sent.params.slice(at).some(([x]) => x === "mno:" + t + ":" + k);
+        cc(49, 127); cc(71, 5); cc(49, 0);               /* Shift + knob 1: fine, the same row */
+        assert.ok(on("df_p1") && !on("df_v1"), "Shift + knob 1 = step 1's pitch, fine");
+        cc(42, 127); at = sent.params.length; cc(71, 5); cc(42, 0);   /* mode 2 held + knob 1 */
+        assert.ok(on("df_v1"), "mode 2 held: the velocity");
+        at = sent.params.length; cc(71, 5); assert.ok(on("df_p1"), "let go: PITCH again");
+        cc(52, 127); cc(52, 0); cc(71, 5);               /* Capture: TEMP; a turn; Capture: put back */
+        at = sent.params.length; cc(52, 127); cc(52, 0); assert.ok(on("df_p1"), "put back");
+        cc(52, 127); cc(71, 5); wait(500); at = sent.params.length; cc(52, 0); assert.ok(on("df_p1"), "held: put back when let go");
+        at = sent.params.length; cc(14, 1); cc(14, 1); assert.ok(!on("df_tempo") && !on("df_div"), "the jog: no tempo");
+        at = sent.params.length;
+        pad(26); pad(26, false);                          /* top row, 3rd pad: step 3 */
+        assert.ok(sent.params.slice(at).some(([k, v]) => k === "mno:" + t + ":df_jump" && v === "2"), "a step pad: jump and hit");
+        at = sent.params.length; cc(88, 127); step(0); step(0, false); cc(88, 0); sync();
+        assert.match(sent.params.slice(at).map(([, v]) => v).join(";"), /mute 0 1/, "Mute + a step button: that track, as elsewhere");
+        cc(88, 127); step(0); step(0, false); cc(88, 0); sync();
+        at = sent.params.length;
+        at = sent.params.length; sent.printed.length = 0;
+        cc(49, 127); step(1); step(1, false); cc(49, 0);  /* Shift + Step 2: seque's menu, not a DFAM step */
+        ticks(3);
+        assert.ok(!sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_jump"), "Shift + step: no DFAM step");
+        assert.doesNotMatch(sent.printed.join(" "), /PITCH/, "a menu open: " + sent.printed.join(" "));
+        cc(49, 127); step(1); step(1, false); cc(49, 0);  /* closed again */
+        at = sent.params.length; cc(71, 5);
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_p1"), "still PITCH");
+        at = sent.params.length;
+        cc(62, 127); cc(62, 0); cc(63, 127); cc(63, 0);  /* Left, Right */
+        assert.deepEqual(sent.params.slice(at).filter(([k]) => k === "mno:" + t + ":df_adv").map(([, v]) => v), ["-1", "1"]);
+        cc(49, 127); cc(49, 0);                           /* a Shift tap: nothing */
+        at = sent.params.length; cc(71, 5); assert.ok(on("df_p1"), "a Shift tap flips nothing");
+        cc(42, 127); cc(42, 0); at = sent.params.length; cc(71, 5); assert.ok(on("df_v1"), "mode 2 tapped: VELOCITY, staying");
+        cc(43, 127); cc(43, 0);
+        at = sent.params.length;
+        cc(49, 127); cc(85, 127); cc(85, 0); cc(49, 0);   /* Shift + Play */
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_kill"), "Shift + Play: silent");
+        assert.ok(!sent.params.slice(at).some(([k, v]) => k === "cmd" && /(^|;|\|)play /.test(v)), "the song's transport untouched");
+        cc(118, 127); cc(118, 0);                         /* Sample: the panel, VCO */
+        sent.printed.length = 0; ticks(3); wait(300); ticks(3);
+        assert.match(sent.printed.join(" "), /VCO/, "the panel: " + sent.printed.join(" "));
+        at = sent.params.length;
+        cc(72, 3);                                        /* VCO page: knob 2 VCO 1 FREQ, knob 8 NOISE */
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_vco1_freq"), "knob 2 = VCO 1 FREQ");
+        at = sent.params.length; cc(60, 127); cc(72, 3); cc(72, 3); cc(60, 0);   /* Copy + FRQ: onto the scale's notes */
+        const fr = sent.params.slice(at).filter(([k]) => k === "mno:" + t + ":df_vco1_freq").map(([, v]) => 69 + 12 * (2.133 + 10 * +v - Math.log2(440)));
+        assert.ok(fr.length === 2 && fr[1] > fr[0] && fr.every((m) => Math.abs(m - Math.round(m)) < 0.02), "Copy + FRQ: notes " + fr);
+        at = sent.params.length; cc(78, 3);
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_noise"), "knob 8 = NOISE");
+        cc(49, 127); cc(49, 0);                           /* a Shift tap on the panel: no flip */
+        cc(118, 127); cc(118, 0);                         /* Sample: back to the rows */
+        at = sent.params.length; cc(71, 5);
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_p1"), "a Shift tap on the panel left PITCH alone");
+        cc(118, 127); wait(450); cc(49, 127); cc(118, 0); cc(49, 0);   /* Sample held (the panel for the hold), a quick Shift with it, Sample let go first */
+        at = sent.params.length; cc(71, 5);
+        assert.ok(sent.params.slice(at).some(([k]) => k === "mno:" + t + ":df_p1"), "Shift pressed on the held panel: no flip after it closes");
+        sent.printed.length = 0; ticks(3); wait(500); ticks(3);   /* (a step turned: STEP n for a moment) */
+        assert.match(sent.printed.join(" "), /PITCH/);
+        /* Session view: its pad tapped only picks it; held, Dromo opens as it was left, and stays */
+        const pd = t < 8 ? 8 + t : t - 8;
+        cc(42, 127); cc(42, 0);                           /* left on VELOCITY */
+        cc(50, 127); cc(50, 0); ticks(3);
+        pad(pd); ticks(3); pad(pd, false); wait(600); ticks(3);
+        at = sent.params.length; cc(71, 5); assert.ok(!on("df_v1"), "a tap: still Session");
+        cc(71, 123);
+        pad(pd); ticks(3); wait(500); ticks(3);
+        at = sent.params.length; cc(71, 5); assert.ok(on("df_v1"), "held: Dromo, on VELOCITY");
+        pad(pd, false); ticks(3);
+        at = sent.params.length; cc(71, 5); assert.ok(on("df_v1"), "let go: stays");
+        cc(43, 127); cc(43, 0); sync();
+        wait(3000); ticks(3);                             /* (the knob's readout gone) */
+    } finally {
+        globalThis.host_module_get_param = get;
+        settings(); click(); jog(-30); click(); settings(); sync();   /* (back to a MOVE track for what follows) */
+    }
+});
+
+test("FOLLOW, no Follow track picked: the pad opens the setting, already changing it; then it turns FOLLOW on (user 2026-12-18)", () => {
+    sync(40);
+    const jog = (d) => cc(14, d < 0 ? 128 + d : d);
+    const since = (at) => sent.params.slice(at).map(([, v]) => v.replace(/^\d+\|/, "")).join(";");
+    cc(40, 127); cc(40, 0); sync();                       /* the selected track's Performance */
+    sent.printed.length = 0; let at = sent.params.length;
+    pad(24); pad(24, false); sync(); wait(50); ticks(3);
+    const seen = sent.printed.join("|");
+    assert.doesNotMatch(since(at), /fol \d+ 1/, "nothing to follow yet: " + since(at));
+    assert.match(seen, /FOLLOW TRACK|Follow track/, "says so: " + seen);
+    jog(1); sync();
+    assert.match(since(at), /csrc 0/, "the jog picks the track at once: " + since(at));
+    assert.match(since(at), /fol \d+ 1 /, "and FOLLOW goes on with it: " + since(at));
+    at = sent.params.length;
+    jog(-1); sync();
+    assert.match(since(at), /csrc -1/); assert.match(since(at), /fol \d+ 0 /, "back to OFF: off again: " + since(at));
+    cc(51, 127); cc(51, 0); cc(51, 127); cc(51, 0); sync();   /* Back twice: out */
+    at = sent.params.length;                              /* opened from Keys & Scales: no track's FOLLOW changes */
+    cc(49, 127); step(8); step(8, false); cc(49, 0); jog(3); cc(3, 127); jog(1); sync();
+    assert.match(since(at), /csrc 0/); assert.doesNotMatch(since(at), /fol \d+ 1 /, "only the setting: " + since(at));
+    jog(-1); cc(51, 127); cc(51, 0); cc(51, 127); cc(51, 0); sync();
+    cc(40, 127); cc(40, 0); sync();
+    goMode("arp"); sync();   /* this track to Arp: it can't lead, and the list says so */
+    cc(49, 127); step(8); step(8, false); cc(49, 0); jog(3); cc(3, 127);
+    sent.printed.length = 0;
+    for (let k = 0; k < 16; k++) { jog(1); wait(50); ticks(3); }
+    assert.ok(sent.printed.some((x) => /^T\d+ ARP$/.test(x)), "T.. ARP: " + sent.printed.filter((x) => /^T\d/.test(x)).join("|"));
 });

@@ -187,7 +187,7 @@ export function createTracks() {
 
 /* What belongs to the track, not to its patterns (Performance pattern slots):
  * where it plays, its mute, its CC knobs, how its pads are laid out. */
-export const TRACK_KEEP = ["cc", "muted", "output", "midiCh", "layout", "octave", "modWheel", "linkSw", "linkCp", "lfo", "device", "dtype", "trole", "roleOn", "noPerf", "mstate"];   /* mstate: a MOONO track's sound is the track's, not a pattern's */
+export const TRACK_KEEP = ["cc", "muted", "output", "midiCh", "layout", "octave", "modWheel", "linkSw", "linkCp", "lfo", "device", "dtype", "trole", "roleOn", "noPerf", "mstate", "dfam"];   /* mstate: a MOONO track's sound is the track's, not a pattern's */
 
 export function createTrack() {
     return ({
@@ -211,7 +211,7 @@ export function createTrack() {
         speed: SPEED_DEFAULT,   /* SPEEDS index */
         mode: 0,          /* knobview MODE_*: Notes, Chords, Arp, Euclid, Gen */
         b1: 0,            /* mode button 1: the pad layout last used, Notes or Chords */
-        b3: 3,            /* mode button 3: the generator last used, Euclid or Gen */
+        b2: 2,            /* mode button 2: the mode last used of Arp, Euclid, Gen, GEARS */
         sets: {},         /* the sequences not playing now (seqsets.mjs): notes / euc / gen */
         euc: eucDefaults(),   /* Euclid: { op, v: [voice A, voice B] } (euclid.mjs) */
         eucNotes: [],                                     /* what Euclid's hits play (last notes played) */
@@ -242,6 +242,7 @@ export function createTrack() {
         midiCh: 0,        /* MIDI channel it sends on, 0-15 (createTracks: the track's own number) */
         lfo: lfoDefaults(),     /* the track's LFO (lfo.mjs): the track's, not a pattern's */
         device: "generic",      /* the gear it plays (devices.mjs): CC knob names and favourites */
+        dfam: 0,                /* a MOONO track playing the DFAM engine (moono/DFAM_PLAN.md): Output DFAM */
         mstate: "",             /* MOONO track: its sound (Moono's own state string), "" = Moono's default
          * (stored as given; the built-in synth reads it back on load) */
         mdev: 0,                /* MOVE track: 1 = it plays a device (a Schwung synth such as MOONO) by CC, not Move's own */
@@ -273,6 +274,7 @@ export function createChordCapture(initial = [60]) {
             for (const n of list) if (!chord.includes(n)) chord.push(n);
         },
         release(key) { held.delete(key); },
+        set(notes) { chord = notes.slice(); },               /* (Arp, Shift + pad: the notes edited one by one) */
         get chord() { return chord.slice().sort((a, b) => a - b); },
         get heldCount() { return held.size; },
     };

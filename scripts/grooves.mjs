@@ -8,7 +8,7 @@
  * --name <text> (what seque shows), e.g.
  *   --velocity 35 --name "UK GARAGE" "<...>/2 Step Shuffled 16ths.agr"
  *
- * Writes grooves/grooves.json (10 grooves at most, in the order given);
+ * Writes grooves/grooves.json (16 grooves at most, in the order given);
  * scripts/deploy.sh copies it to the Move. Only Live's XML .agr files can be
  * read (Live's binary ones are skipped, with a note). The file stays on your
  * computer and your Move: it is not part of seque (git ignores it). */

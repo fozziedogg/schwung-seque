@@ -29,8 +29,8 @@ test("pads: the left 4x4 are drums 1-16 as on Move (36 bottom left); the right 4
     assert.deepEqual(padTool(20), { roll: 0 }, "row 3: 1/4 ..");
     assert.deepEqual(padTool(31), { roll: 7 }, "top row: triplets, 1/32T top right");
     assert.equal(padTool(0), null);
-    const v = padVels(90), r = padRolls();
-    assert.equal(v[4], 16); assert.equal(v[15], 127); assert.equal(v[0], 0); assert.equal(v[20], 90, "rolls: the drum's VELO");
+    const v = padVels(), r = padRolls();
+    assert.equal(v[4], 16); assert.equal(v[15], 127); assert.equal(v[0], 0); assert.equal(v[20], 0, "rolls: as struck, then pressure");
     assert.equal(r[20], 24); assert.equal(r[23], 3); assert.equal(r[28], 16); assert.equal(r[31], 2); assert.equal(r[4], 0);
     assert.deepEqual(ROLL_RATES.map((x) => x.label), ["1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/32T"]);
     assert.ok(DRUM_VELS.every((x, i) => i === 0 || x > DRUM_VELS[i - 1]));

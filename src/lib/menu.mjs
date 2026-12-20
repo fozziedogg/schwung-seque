@@ -54,6 +54,13 @@ export function createMenu() {
             stack.push({ page: p, cursor: 0 });
             editing = single();
         },
+        /* Open a page on one of its rows, already changing it. */
+        openAt(p, item) {
+            stack.length = 0;
+            stack.push({ page: p, cursor: 0, item });
+            current();
+            editing = editable(item);
+        },
         close() { stack.length = 0; editing = false; },
         jog(delta) {
             const t = top();

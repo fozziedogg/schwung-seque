@@ -27,7 +27,7 @@
 #include "synth.h"
 #include "web.h"
 
-#define SEQUE_DSP_VERSION 93
+#define SEQUE_DSP_VERSION 95
 #define REC_RING 16
 #define CAP_MAX 512       /* notes the Capture buffer remembers */
 #define CAPQ_MAX 512
@@ -52,6 +52,7 @@ typedef struct {
     uint8_t  pad_vel[PAD_COUNT];    /* 0 = as played */
     uint8_t  pad_roll[PAD_COUNT];   /* pulses, 0 = not a roll pad */
     uint32_t roll_held;             /* roll pads down (bits) */
+    int     roll_fixed;             /* a velocity pad set this roll's level: pressure leaves it */
     int32_t  roll_pad, roll_ch;     /* the pad rolling now and its track, -1 = none */
     uint32_t roll_group;            /* recording: a roll's hits share one id (stacked as ratchets) */
     uint32_t rhit_read;             /* engine roll hits handled */
@@ -154,6 +155,14 @@ static void roll_stop(seque_t *s) {
     s->roll_pad = -1; s->roll_ch = -1; s->roll_held = 0;
 }
 
+/* The rolling pad's pressure is its hits' velocity (user 2026-12-19), from the strike's on; a finger
+ * lifting (0) changes nothing, so a roll's last hits don't drop away */
+#define ROLL_VEL_MIN 10
+static void roll_press(seque_t *s, int pad, int pressure) {
+    if (s->roll_ch < 0 || pad != s->roll_pad || s->roll_fixed || s->full_vel || pressure <= 0) return;
+    eng_roll_vel(&s->eng, s->roll_ch, pressure < ROLL_VEL_MIN ? ROLL_VEL_MIN : pressure);
+}
+
 static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
     seque_t *s = (seque_t *)ctx;
     if (strcmp(op, "ping") == 0 && n == 1) {
@@ -236,6 +245,9 @@ static void apply_command(void *ctx, const char *op, const int32_t *a, int n) {
          * when it doesn't come here itself (none for ~0.1 s) */
         if ((s->at_seen == 0 || s->blocks - s->at_block > 40) && synth_voice_of(&s->syn, a[0] & 15) >= 0)
             synth_event(&s->syn, a[0] & 15, 0, (uint8_t)(0xD0 | (a[0] & 15)), (uint8_t)(a[1] < 0 ? 0 : a[1] > 127 ? 127 : a[1]), 0);
+    } else if (strcmp(op, "rlp") == 0 && n == 2) {
+        /* rlp <pad> <pressure>: a roll pad's, as mpr: only when it doesn't come here itself */
+        if (s->at_seen == 0 || s->blocks - s->at_block > 40) roll_press(s, a[0], a[1]);
     } else if (strcmp(op, "pn") == 0 && n == 6) {
         /* pn <track> <seq 0|1> <note x4 (-1 = muted)> */
         eng_set_poly_notes(&s->eng, a[0], a[1], a + 2);
@@ -736,6 +748,7 @@ static void on_midi(void *inst, const uint8_t *msg, int len, int source) {
              * own (a transpose, the arp); the UI's copy (mpr) waits while these come */
             const int ch = s->pads.ch;
             s->at_seen++; s->at_block = s->blocks;
+            roll_press(s, d1 - PAD_FIRST, d2);
             if (ch >= 0 && synth_voice_of(&s->syn, ch) >= 0)
                 synth_event(&s->syn, ch, 0, (uint8_t)(0xD0 | (ch & 15)), d2, 0);
             return;
@@ -753,13 +766,14 @@ static void on_midi(void *inst, const uint8_t *msg, int len, int source) {
                 /* Drum: a roll pad rolls its drum while held (stopped: plays it
                  * once); a velocity pad while rolling sets the roll's velocity */
                 const int on = type == 0x90 && d2 > 0;
-                if (!s->pad_roll[i]) { if (on) eng_roll_vel(&s->eng, ch, d2); return; }
+                if (!s->pad_roll[i]) { if (on) { s->roll_fixed = 1; eng_roll_vel(&s->eng, ch, d2); } return; }
                 /* the pad's note, or its chord (Chords' RHYTHM) */
                 int rn[PADS_CHORD_MAX], rc = s->pads.map[i].count;
                 for (int k = 0; k < rc; k++) rn[k] = s->pads.map[i].notes[k];
                 if (on) {
                     s->roll_held |= 1u << i;
                     if (rc > 0) {                        /* playing: on the grid; stopped: from now, at the tempo */
+                        if (s->roll_pad < 0) s->roll_fixed = 0;
                         const int vel = s->roll_pad >= 0 ? s->eng.roll[ch].vel : d2;
                         s->roll_pad = i; s->roll_ch = ch;
                         s->roll_group = (++s->group_ctr) & 255;
@@ -985,10 +999,15 @@ static void render_block(void *inst, int16_t *out_lr, int frames) {
     }
 
     {   /* which MOONO tracks play two notes (Voice Duo / Para): the engine lets theirs overlap */
-        uint16_t multi = 0;
-        for (int i = 0; i < SYN_VOICES; i++)
-            if (s->syn.v[i].inst && s->syn.v[i].lane >= 0 && s->syn.v[i].lane < 16 && moono_host_multi(s->syn.v[i].inst)) multi |= (uint16_t)(1u << s->syn.v[i].lane);
-        s->eng.synth_multi = multi;
+        uint16_t multi = 0, own = 0;                               /* ... and which are DFAMs: seque's sequences leave them alone */
+        for (int i = 0; i < SYN_VOICES; i++) {
+            if (!s->syn.v[i].inst || s->syn.v[i].lane < 0 || s->syn.v[i].lane >= 16) continue;
+            const uint16_t bit = (uint16_t)(1u << s->syn.v[i].lane);
+            if (moono_host_multi(s->syn.v[i].inst)) multi |= bit;
+            if (moono_host_dfam(s->syn.v[i].inst)) own |= bit;
+            moono_host_mute(s->syn.v[i].inst, s->eng.tracks[s->syn.v[i].lane].muted);
+        }
+        s->eng.synth_multi = multi; s->eng.synth_own = own;
     }
     eng_block(&s->eng, frames, bpm);
     render_click(s, out_lr, frames, h ? h->sample_rate : 44100);

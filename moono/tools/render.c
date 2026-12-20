@@ -328,11 +328,92 @@ static double bench_us(int argc, char **argv, float seconds) {
     return us / blocks;
 }
 
+/* the triangle's harmonics 2 .. 7 against its first, as a real DFAM's (Osc 1, then the Sub's an octave under it) */
+static int tri_check(void) {
+    static const double want[6] = { -36, -22, -44, -32, -49, -38 };
+    int bad = 0;
+    for (int sub = 0; sub < 2; sub++) {
+        static moono_t m; static float x[44100 + BLOCK];
+        moono_init(&m, SR, 1);
+        static const char *const kv[][2] = { { "filter", "Linear" }, { "cutoff", "1" }, { "emphasis", "0" }, { "contour", "0" }, { "drive", "0" }, { "age", "0" },
+            { "osc2_lvl", "0" }, { "osc1_wave", "Tri" }, { "a_sustain", "1" } };
+        for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) if (!moono_set_by_key(&m, kv[i][0], kv[i][1])) { printf("FAIL: no %s\n", kv[i][0]); return 1; }
+        if (sub) { moono_set_by_key(&m, "osc1_lvl", "0"); moono_set_by_key(&m, "sub_lvl", "0.8"); moono_set_by_key(&m, "sub_wave", "Tri -1"); }
+        moono_note_on(&m, 57, 100);
+        for (int i = 0; i < 44100; i += BLOCK) moono_render(&m, x + i, BLOCK);
+        double a[8];
+        for (int h = 1; h < 8; h++) {
+            double p = 0, q = 0;
+            for (int i = 0; i < 22050; i++) { const double w = 0.5 - 0.5 * cos(2 * M_PI * i / 22050), t = 2 * M_PI * h * (sub ? 110.0 : 220.0) * i / SR; p += w * x[i + 22050] * cos(t); q += w * x[i + 22050] * sin(t); }
+            a[h] = 10 * log10(p * p + q * q + 1e-30);
+        }
+        printf("triangle, %s: harmonics", sub ? "Sub" : "Osc 1");
+        for (int h = 2; h < 8; h++) { const double d = a[h] - a[1]; const int ok = fabs(d - want[h - 2]) < 3.0; printf(" %.0f%s", d, ok ? "" : "(!)"); bad += !ok; }
+        printf("\n");
+    }
+    if (bad) printf("FAIL: the triangle isn't the DFAM's\n");
+    return bad != 0;
+}
+
+/* a square as a Grandmother's, against a perfect one: a low note's fundamental whole (its tops flat), the edges a little round;
+ * Osc 1, Osc 2, the Sub (an octave or two under the note) */
+static int square_check(void) {
+    int bad = 0;
+    for (int src = 0; src < 3; src++) {
+        static moono_t m; static float x[88200 + BLOCK];
+        moono_init(&m, SR, 1);
+        static const char *const kv[][2] = { { "cutoff", "1" }, { "emphasis", "0" }, { "contour", "0" }, { "drive", "0" }, { "age", "0" }, { "osc1_lvl", "0" },
+            { "osc2_lvl", "0" }, { "sub_lvl", "0" }, { "osc1_wave", "Square" }, { "osc2_wave", "Square" }, { "osc2_tune", "0.5" }, { "keytrack", "0" }, { "a_sustain", "1" } };
+        for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) if (!moono_set_by_key(&m, kv[i][0], kv[i][1])) { printf("FAIL: no %s\n", kv[i][0]); return 1; }
+        moono_set_by_key(&m, src == 0 ? "osc1_lvl" : src == 1 ? "osc2_lvl" : "sub_lvl", "0.8");
+        if (src == 2) moono_set(&m, MP_SUB_WAVE, 0);
+        moono_note_on(&m, src == 2 ? 45 : 33, 100);
+        for (int i = 0; i < 88200; i += BLOCK) moono_render(&m, x + i, BLOCK);
+        const int h[4] = { 1, 3, 9, 181 }; double a[4];         /* 55 Hz; the last, 9955 Hz */
+        for (int k = 0; k < 4; k++) {
+            double p = 0, q = 0;
+            for (int i = 0; i < 44100; i++) { const double w = 0.5 - 0.5 * cos(2 * M_PI * i / 44100), t = 2 * M_PI * 55.0 * h[k] * i / SR; p += w * x[i + 44100] * cos(t); q += w * x[i + 44100] * sin(t); }
+            a[k] = 10 * log10(p * p + q * q + 1e-30) + 20 * log10(h[k]);
+        }
+        const double lo = a[0] - a[2], hi = a[3] - a[2]; const int ok = fabs(lo) < 0.2 && hi < -6.0 && hi > -9.0;
+        printf("square, %s: 55 Hz %.2f dB, 10 kHz %.1f%s\n", src == 0 ? "Osc 1" : src == 1 ? "Osc 2" : "Sub", lo, hi, ok ? "" : " (!)"); bad += !ok;
+    }
+    if (bad) printf("FAIL: the square isn't the Grandmother's\n");
+    return bad != 0;
+}
+
+/* a note let go, and one with no sustain: half way down when the knob says, then silent, as a Mother-32's (not a long faint tail) */
+static int ending_check(void) {
+    int bad = 0;
+    for (int dec = 0; dec < 2; dec++) {
+        static moono_t m; static float x[88200 + BLOCK];
+        moono_init(&m, SR, 1);
+        static const char *const kv[][2] = { { "cutoff", "1" }, { "contour", "0" }, { "age", "0" }, { "osc2_lvl", "0" }, { "sub_lvl", "0" }, { "noise_lvl", "0" }, { "osc1_wave", "Square" } };
+        for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) if (!moono_set_by_key(&m, kv[i][0], kv[i][1])) { printf("FAIL: no %s\n", kv[i][0]); return 1; }
+        moono_set(&m, MP_A_SUSTAIN, dec ? 0.0f : 1.0f); moono_set(&m, dec ? MP_A_DECAY : MP_A_RELEASE, 0.5f);
+        const int t0 = dec ? 0 : 44160;
+        moono_note_on(&m, 69, 100);
+        for (int i = 0; i < 88200; i += BLOCK) { if (!dec && i == t0) moono_note_off(&m, 69); moono_render(&m, x + i, BLOCK); }
+        double top = 0, half = 0, gone = 0;
+        for (int i = t0; i + 200 < 88200; i += 100) {    /* 440 Hz, two cycles at a time */
+            double e = 0; for (int k = 0; k < 200; k++) e += (double)x[i + k] * x[i + k]; e = sqrt(e / 200);
+            if (e > top) top = e;
+            if (e > top * 0.5) half = (i - t0) / 44.1;
+            if (e > top * 0.01) gone = (i - t0) / 44.1;
+        }
+        const int ok = half > 40 && half < 80 && gone < 3.6 * half;
+        printf("%s 5: half at %.0f ms, 1 %% at %.0f%s\n", dec ? "Decay" : "Release", half, gone, ok ? "" : " (!)"); bad += !ok;
+    }
+    if (bad) printf("FAIL: notes don't end as a Mother-32's\n");
+    return bad != 0;
+}
+
 static int check(void) {
     static const char *waves[] = { "Saw", "Square", "Tri", "Pulse" };
     static const char *oss[] = { "1x", "2x", "4x" };
     static const char *filters[] = { "Linear", "Pair", "Stages" };
 
+    if (tri_check() || square_check() || ending_check()) return 1;
     printf("Aliasing: C7 (2093 Hz), filter open; energy off the harmonic series, dB re fundamental:\n"
            "full band / below 15 kHz\n");
     printf("  %-7s %-7s", "filter", "wave");

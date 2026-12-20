@@ -153,6 +153,86 @@ int main(void) {
     CHECK(synth_get(&syn, 9, "cc:2:10", buf, sizeof buf) < 0, "CC 2 (not in the map): nothing");   /* (3 is the delay's Mix mode) */
     synth_free(&syn);
 
+    {   /* two loud Moonos together: limited, never hard-clipped (they were: the higher one "warbled");
+         * a quiet one alone: untouched (the limiter's gain stays 1) */
+        static synth_t s2;
+        synth_init(&s2, NULL);
+        int16_t bb[256];
+        synth_bind(&s2, 0, 1); synth_bind(&s2, 1, 1);
+        for (int t = 0; t < 2; t++) { synth_set(&s2, t, "level", "10"); synth_set(&s2, t, "drive", "8"); synth_set(&s2, t, "cutoff", "8"); }
+        synth_event(&s2, 0, 0, 0x90, 36, 127); synth_event(&s2, 1, 0, 0x90, 60, 127);
+        int top = 0, pinned = 0;
+        for (int k = 0; k < 200; k++) {
+            memset(bb, 0, sizeof bb); synth_render(&s2, bb, 128);
+            for (int i = 0; i < 256; i++) { int a = abs(bb[i]); if (a > top) top = a; if (a >= 32767) pinned++; }
+        }
+        CHECK(s2.bus.lim_g < 0.99f, "two loud Moonos: the limiter working (gain %.3f)", s2.bus.lim_g);
+        CHECK(top <= 31790 && pinned == 0, "never past its ceiling, nothing clipped (peak %d, %d pinned)", top, pinned);
+        synth_event(&s2, 0, 0, 0x80, 36, 0); synth_event(&s2, 1, 0, 0x80, 60, 0);
+        synth_bind(&s2, 1, 0);
+        synth_set(&s2, 0, "level", "4"); synth_set(&s2, 0, "drive", "0");
+        for (int k = 0; k < 400; k++) { memset(bb, 0, sizeof bb); synth_render(&s2, bb, 128); }
+        synth_event(&s2, 0, 0, 0x90, 48, 100);
+        for (int k = 0; k < 200; k++) { memset(bb, 0, sizeof bb); synth_render(&s2, bb, 128); }
+        CHECK(s2.bus.lim_g > 0.999f, "one quiet Moono: untouched (gain %.4f)", s2.bus.lim_g);
+        synth_free(&s2);
+    }
+
+    for (int ty = 0; ty < MSPR_TANKS; ty++) {   /* the springs run at a fifth of the rate: nothing of that heard, no whistle at 8820 Hz either side of a low note */
+        static msprings_t sp; static float lr[2 * 128], y[88192]; float g[MSPR_TANKS] = { 0 };
+        msprings_init(&sp, 44100.0f);
+        for (int b = 0; b < 689; b++) {
+            float a0[128] = { 0 }, a1[128] = { 0 }, out[256] = { 0 }; float *in[2] = { a0, a1 }; const float *ci[2] = { a0, a1 };
+            for (int k = 0; k < 128; k++) lr[2 * k] = lr[2 * k + 1] = 0.4f * (float)sin(2.0 * M_PI * 55.0 * (b * 128 + k) / 44100.0);
+            msprings_feed(&sp, ty, 0.8f, g, lr, in, 128); msprings_process(&sp, ci, out, 128);
+            for (int k = 0; k < 128; k++) y[b * 128 + k] = out[2 * k];
+        }
+        const double fr[3] = { 55.0, 8765.0, 8875.0 }; double e[3];
+        for (int q = 0; q < 3; q++) {
+            double p = 0, r = 0;
+            for (int i = 0; i < 44100; i++) { const double w = 0.5 - 0.5 * cos(2.0 * M_PI * i / 44100), t = 2.0 * M_PI * fr[q] * i / 44100.0; p += w * y[44092 + i] * cos(t); r += w * y[44092 + i] * sin(t); }
+            e[q] = 10.0 * log10(p * p + r * r + 1e-30);
+        }
+        CHECK(e[1] - e[0] < -85.0 && e[2] - e[0] < -85.0, "spring %d: %.0f and %.0f dB at 8.8 kHz under a 55 Hz note", ty, e[1] - e[0], e[2] - e[0]);
+    }
+    {   /* the springs (user 2026-12-19): off, nothing; SML or BIG, its own tank; the ring outlasts the note and the track, then
+         * sleeps; Shift + Play's kill: silent; two synths full into them: bounded */
+        static synth_t s3;
+        int16_t bb[256];
+        synth_init(&s3, NULL);
+        synth_bind(&s3, 0, 1);
+        synth_event(&s3, 0, 0, 0x90, 48, 127);
+        for (int k = 0; k < 100; k++) { memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128); }
+        CHECK(!s3.spr.t[0].awake && !s3.spr.t[1].awake, "SPRING off: the tanks asleep");
+        for (int q = 0; q < 2; q++) {
+            synth_set(&s3, 0, "spr_mix", "4"); synth_set(&s3, 0, "spr_type", q ? "1" : "0");
+            for (int k = 0; k < 100; k++) { memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128); }
+            CHECK(s3.spr.t[q].awake > 0, "%s: its tank runs", q ? "SML" : "BIG");
+            if (!q) CHECK(!s3.spr.t[1].awake, "BIG: not the other");
+        }
+        synth_bind(&s3, 0, 0);
+        int p1 = 0, quiet = -1;
+        for (int k = 0; k < 4000 && quiet < 0; k++) {
+            memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128);
+            if (k > 170 && k < 200) { const int p = peak(bb, 0, 128); if (p > p1) p1 = p; }
+            if (!s3.spr.t[0].awake && !s3.spr.t[1].awake) quiet = k;
+        }
+        CHECK(p1 > 20, "half a second after its track went, still ringing (%d)", p1);
+        CHECK(quiet > 200, "then rung out, asleep (%d blocks)", quiet);
+        synth_bind(&s3, 0, 1); synth_bind(&s3, 1, 1);
+        for (int t2 = 0; t2 < 2; t2++) { synth_set(&s3, t2, "spr_mix", "10"); synth_set(&s3, t2, "spr_type", t2 ? "1" : "0"); synth_set(&s3, t2, "level", "10"); synth_event(&s3, t2, 0, 0x90, 40 + 12 * t2, 127); }
+        int top = 0;
+        for (int k = 0; k < 700; k++) { memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128); const int p = peak(bb, 0, 128); if (p > top) top = p; }
+        CHECK(top > 3000 && top <= 31790, "two synths full into both tanks: bounded (%d)", top);
+        synth_bind(&s3, 1, 0);
+        synth_set(&s3, 0, "engine", "dfam"); synth_set(&s3, 0, "spr_mix", "10");
+        for (int k = 0; k < 400; k++) { memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128); }
+        synth_set(&s3, 0, "spr_mix", "0"); synth_set(&s3, 0, "df_kill", "1");
+        for (int k = 0; k < 12; k++) { memset(bb, 0, sizeof bb); synth_render(&s3, bb, 128); }
+        CHECK(peak(bb, 0, 128) < 30, "df_kill: the springs silent too (%d)", peak(bb, 0, 128));
+        synth_free(&s3);
+    }
+
     if (fails) { printf("%d FAILED\n", fails); return 1; }
     printf("synth tests: all passed\n");
     return 0;

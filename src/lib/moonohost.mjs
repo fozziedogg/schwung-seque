@@ -5,7 +5,7 @@
  * (tr.mlocks, sent to the DSP as "mnl:<track>"). ui.js gives it what it needs
  * from the rest of seque through `ui` (below); the pure helpers are exported.
  */
-import { PARAMS as MOONO_PARAMS, engineValue as moonoEngineValue, enumPanel as moonoEnumPanel } from "./moono_pages.mjs";
+import { PAGES as MOONO_PAGES, PARAMS as MOONO_PARAMS, engineValue as moonoEngineValue, enumPanel as moonoEnumPanel } from "./moono_pages.mjs";
 import { createController as createMoonoController } from "./moono_controller.mjs";
 import { knobColors as moonoKnobColors } from "./moono_leds.mjs";
 import { MOONO_SUB, MOONO_POINTS, MOONO_LOCKS, OUT_MOONO, SPEEDS, STEPS } from "./model.mjs";
@@ -13,6 +13,8 @@ import { SAVE_DIR } from "./store.mjs";
 import { clonePattern } from "./patterns.mjs";
 import { MOT_KEYS, motLane, clearMotion, hasMotion, anyMotion } from "./motion.mjs";
 import { C_DARKGREY, CC_KNOB1, CC_JOG, CC_JOG_CLICK, CC_LEFT, CC_RIGHT, CC_DELETE, CC_SHIFT, CC_BACK, CC_SAMPLE } from "./hw.mjs";
+
+const FX_PAGE = MOONO_PAGES.findIndex((pg) => pg.id === "fx");
 
 /* A control that can have automation (not Quality, not a macro's own assignment; a macro's knob value can) */
 export function moonoLockable(k) { const p = MOONO_PARAMS[k]; return (!!p && k !== "quality" && !/^macro/.test(k)) || /^macro\d_v$/.test(k); }
@@ -63,6 +65,7 @@ export function createMoonoHost(ui) {
     function moonoIo(t) {
         return {
             presetStore: moonoPresetStore,
+            fxApart: true,                                  /* (mode button 3's, not among the pages: user 2026-12-19) */
             toast: (text) => ui.showToast(text, 1500),
             get: (k) => {
                 const h = moonoHeldStep(t), lane = h >= 0 && tracks[t].mlocks ? tracks[t].mlocks[k] : null;
@@ -241,13 +244,45 @@ export function createMoonoHost(ui) {
         ctl.setShift(false);
         ui.redraw(); ui.paintLeds();
     }
+    /* its presets from the track's own view (the jog click, as Dromo's; user 2026-12-19): loaded, saved or Back = back there */
+    function openMoonoPresets(t) {
+        startMoonoLayer(t);
+        moonoLayer.ctl.jogClick();
+        moonoLayer.visit = true;
+    }
     function stopMoonoLayer() {
         moonoDel = null;
         if (!moonoLayer) return;
-        const t = moonoLayer.t;
-        moonoPage[t] = moonoLayer.ctl.state.page;
+        const t = moonoLayer.t, fx = moonoLayer.fx;
+        if (!fx || moonoLayer.ctl.state.page !== FX_PAGE) moonoPage[t] = moonoLayer.ctl.state.page;
+        else if (fx.back >= 0) moonoPage[t] = fx.back;       /* (a visit to FX isn't where it was left) */
         moonoLayer = null;
         readMoonoSound(t); ui.markDirty();                      /* what was dialled in is saved with the project */
+        ui.redraw(); ui.paintLeds();
+    }
+    /* Mode button 3 (user 2026-12-19, as Dromo's): the FX page on the knobs; again = back to the page it
+     * came from, or off Moono's screen if that's where it was opened from. fxDown: whether it's on now */
+    function fxShown() { return !!moonoLayer && moonoLayer.ctl.state.page === FX_PAGE && !moonoLayer.ctl.state.presets; }
+    function fxDown(t) {
+        if (fxShown()) { fxLeave(); return false; }
+        let back = -1;
+        if (!moonoLayer) startMoonoLayer(t);
+        else {
+            if (!moonoLayer.visit) back = moonoLayer.ctl.state.page;
+            moonoLayer.visit = false;
+            while (moonoLayer.ctl.back()) { /* out of its menu */ }
+        }
+        moonoLayer.ctl.setPage(FX_PAGE);
+        moonoLayer.fx = { back: back === FX_PAGE ? -1 : back };
+        ui.redraw(); ui.paintLeds();
+        return true;
+    }
+    function fxLeave() {
+        if (!fxShown()) return;
+        const fx = moonoLayer.fx;
+        if (!fx || fx.back < 0) { stopMoonoLayer(); return; }
+        moonoLayer.fx = null;
+        moonoLayer.ctl.setPage(fx.back);
         ui.redraw(); ui.paintLeds();
     }
     function readMoonoSound(t) {
@@ -273,6 +308,8 @@ export function createMoonoHost(ui) {
             if (tracks[t].output !== OUT_MOONO || typeof host_module_set_param !== "function") continue;
             if (!moonoReady(t)) { wait.push(item); continue; }   /* not yet: next tick */
             if (st !== null) host_module_set_param("mno:" + t + ":state", st);
+            host_module_set_param("mno:" + t + ":engine", tracks[t].dfam ? "dfam" : "moono");   /* (its sound says it too; a new track's doesn't) */
+            if (ui.dfamGiven) ui.dfamGiven(t);
             moonoAdoptMotion(t);
             sendMoonoLocks(t);                               /* (bases taken from the sound just given) */
         }
@@ -304,7 +341,7 @@ export function createMoonoHost(ui) {
     let moonoDel = null;
     function moonoInput(type, d1, d2) {
         if (ui.menuOpen()) return false;
-        const ctl = moonoLayer.ctl, now = Date.now(), press = d2 > 0;
+        const ctl = moonoLayer.ctl, now = Date.now(), press = d2 > 0, wasFx = fxShown();
         if (moonoDel && d1 !== CC_DELETE && d1 !== CC_SHIFT && press && (type === 0x90 || type === 0xB0)) moonoDel.used = true;   /* Delete + something: not a clear */
         if (type === 0x90 || type === 0x80) {
             if (d1 > 7) return false;
@@ -318,15 +355,18 @@ export function createMoonoHost(ui) {
         else if (d1 === CC_JOG) ctl.jog(moonoDelta(d2), now);
         else if (d1 === CC_JOG_CLICK) { if (press) ctl.jogClick(); ui.markDirty(); }
         else if (d1 === CC_LEFT || d1 === CC_RIGHT) { if (press) ctl.arrow(d1 === CC_LEFT ? -1 : 1); }
-        else if (d1 === CC_DELETE) {                        /* held alone: clear the track, as on seque's side; + a knob: that knob */
+        else if (d1 === CC_DELETE) {                        /* + a knob: that knob; + a mode button: as on seque's side */
             ui.clearDelete(); ctl.setDelete(press);
             if (press) moonoDel = { at: now, used: false };
-            else { if (moonoDel && !moonoDel.used) ui.showToast("HOLD DELETE TO CLEAR", 1200); moonoDel = null; }
+            else { if (moonoDel && !moonoDel.used) ui.showToast("DELETE + MODE: CLEAR", 1200); moonoDel = null; }
         }
+        else if (moonoDel && press && ui.deleteMode && ui.deleteMode(d1)) { /* Delete + a mode button: clear (Gen: a new line) */ }
         else if (d1 === CC_SHIFT) { ui.setShift(press); ctl.setShift(press); ui.paintLeds(); }
         else if (d1 === CC_BACK) { if (press && !ctl.back()) stopMoonoLayer(); }
         else if (d1 === CC_SAMPLE) { if (press) stopMoonoLayer(); }
         else return false;
+        if (moonoLayer && moonoLayer.visit && !moonoLayer.ctl.state.presets) stopMoonoLayer();   /* (only here for the presets) */
+        if (fxShown() !== wasFx) ui.paintLeds();                  /* (mode button 3 lit on FX) */
         ui.redraw();
         return true;
     }
@@ -334,15 +374,10 @@ export function createMoonoHost(ui) {
     return {
         get layer() { return moonoLayer; },             /* { t, ctl, drawnAt, touched } while Moono has the screen */
         drop() { moonoLayer = null; },                   /* its screen failed: seque's back */
-        start: startMoonoLayer, stop: stopMoonoLayer, tick: moonoTick, input: moonoInput,
+        start: startMoonoLayer, presets: openMoonoPresets, stop: stopMoonoLayer, tick: moonoTick, input: moonoInput,
+        fxShown, fxDown, fxLeave,
         readSound: readMoonoSound, readSounds: readMoonoSounds, giveSound: giveMoonoSound,
         queueLocks(t) { moonoPending.push([t, null]); },  /* its per-step values (after its sound) */
         sendLocks: sendMoonoLocks,
-        /* Delete held alone on Moono's screen this long: clear the track (true once) */
-        deleteHeldFor(ms) {
-            if (!moonoDel || moonoDel.used || !moonoLayer || Date.now() - moonoDel.at < ms) return false;
-            moonoDel.used = true;
-            return true;
-        },
     };
 }

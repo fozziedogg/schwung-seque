@@ -17,8 +17,9 @@ export const OUT_CHOICES = [
     ...[0, 1, 2, 3].map((ch) => ({ out: 1, ch, label: "MOVE T" + (ch + 1) })),
     ...Array.from({ length: 16 }, (_, ch) => ({ out: 0, ch, label: "USB " + (ch + 1) })),
     { out: OUT_MOONO, ch: -1, label: "MOONO" },
+    { out: OUT_MOONO, ch: -1, label: "DROMO", dfam: 1 },   /* (its name, user 2026-12-18; inside, and in saved projects, still dfam) */   /* a MOONO track on the DFAM engine */
 ];
-export function outChoice(tr) { return tr.output === OUT_MOONO ? OUT_CHOICES.length - 1 : tr.output === 1 ? Math.min(3, tr.midiCh) : 4 + tr.midiCh; }
+export function outChoice(tr) { return tr.output === OUT_MOONO ? OUT_CHOICES.length - (tr.dfam ? 1 : 2) : tr.output === 1 ? Math.min(3, tr.midiCh) : 4 + tr.midiCh; }
 
 /* Type, the same three on every output: MEL; DRUM = one sound (no key, no follow); KIT = the
  * 16-pad kit (USB / MOONO: Drum mode's lanes; MOVE: Move's drum rack, Drum mode). MOONO: no KIT. */
