@@ -7,6 +7,10 @@
 #include "synth.h"
 #include "moono/moono_dsp.h"
 
+#ifndef M_PI                /* (strict C11 on Linux has none) */
+#define M_PI 3.14159265358979323846
+#endif
+
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
